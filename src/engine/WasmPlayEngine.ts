@@ -24,6 +24,16 @@ import type { EmulatorEngine, EngineEvents, EngineStatus } from './types';
 
 const ENGINE_BASE = './engine/';
 
+/**
+ * Probe guard: static file servers with an SPA fallback answer unknown paths
+ * (like a missing /engine/Play.js) with HTTP 200 + text/html — that is NOT the
+ * wasm core. Only treat non-HTML 2xx responses as present.
+ */
+export function isUsableEngineResponse(status: number, contentType: string | null): boolean {
+  if (status < 200 || status >= 300) return false;
+  return !(contentType ?? '').toLowerCase().includes('text/html');
+}
+
 interface EmscriptenModule {
   FS: {
     mkdir(path: string): void;
@@ -123,7 +133,7 @@ export class WasmPlayEngine implements EmulatorEngine {
     try {
       const url = new URL(ENGINE_BASE + 'Play.js', window.location.href).toString();
       const response = await fetch(url, { method: 'GET', cache: 'no-store' });
-      return response.ok;
+      return isUsableEngineResponse(response.status, response.headers.get('content-type'));
     } catch {
       return false;
     }
