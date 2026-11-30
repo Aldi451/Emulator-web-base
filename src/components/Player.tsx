@@ -6,6 +6,7 @@ import {
 } from '../core/gamepad';
 import { PORT_COUNT, type ControllerSettings } from '../core/settings';
 import { createEngine } from '../engine';
+import { DemoEngine } from '../engine/DemoEngine';
 import type { EmulatorEngine, EngineStatus } from '../engine/types';
 import { formatEngineLog } from '../engine/types';
 import {
@@ -67,9 +68,28 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
     }).then(async (engine) => {
       if (cancelled) { engine.dispose(); return; }
       engineRef.current = engine;
-      const ok = await engine.init(canvas);
-      if (cancelled) return;
+      let ok = await engine.init(canvas);
+      if (!ok && engine.kind === 'wasm') {
+        // The wasm glue loaded but the module failed (or was an HTML fallback) —
+        // never leave a half-dead engine registered; swap in the demo core.
+        appendLog('Play! WebAssembly core failed to start — switching to the demo core.', 'warn');
+        engine.dispose();
+        const demo = new DemoEngine({
+          onStatus: (s) => { if (!cancelled) setStatus(s); },
+          onLog: (entry) => { if (!cancelled) pushLog(entry); },
+        });
+        if (cancelled) { demo.dispose(); return; }
+        engineRef.current = demo;
+        ok = await demo.init(canvas);
+        if (cancelled) return;
+        if (ok) {
+          onEngineInfo?.(demo.kind, demo.displayName);
+          appendLog(`Engine online: ${demo.displayName} (wasm fallback)`, 'info');
+          return;
+        }
+      }
       if (!ok) {
+        engineRef.current = null;
         appendLog('Engine failed to initialise.', 'error');
         setStatus('error');
         onEngineInfo?.(null, 'unavailable');
