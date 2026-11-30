@@ -37,6 +37,10 @@ npm run preview    # serve the production build on :4173
 Open the app, go to **Player**, press **START** — the built-in demo core boots a playable attract mode
 (no disc required). Import a disc image in **Library** to boot real games through the wasm core.
 
+A synthetic 64 KiB disc image is included at [`samples/TEST_GAME.iso`](samples/TEST_GAME.iso) — try it in the
+Library (boot) or the Inspector (ISO9660 tree, SYSTEM.CNF, ELF extraction, R5900 disassembly of its boot module).
+Regenerate it with `npm run make:sample`. It is synthetic test data, not a real game.
+
 ## Enable the real Play! WebAssembly core
 
 The wasm core is built from upstream source (not committed to this repo):
