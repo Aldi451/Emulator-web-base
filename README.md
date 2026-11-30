@@ -26,6 +26,8 @@ data is distributed or uploaded anywhere; files stay in your browser. Use disc d
 
 ## Quick start
 
+**Windows — satu klik:** double-click `run.bat` di root repo. Script cek Node.js → install dependencies (`npm ci`) kalau belum ada → build → jalankan server dan buka browser otomatis ke <http://localhost:4173>. `run.bat dev` untuk mode development (hot reload, port 5173). Butuh [Node.js LTS](https://nodejs.org/).
+
 ```bash
 npm install
 npm run dev        # dev server on 0.0.0.0:5173
