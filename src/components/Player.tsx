@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadSettings } from '../core/settings';
 import { DEFAULT_KEY_MAP, PAD_BUTTONS, PAD_GLYPHS, formatKey, type PadButton } from '../core/ps2';
+import {
+  computePressedButtons, describeGamepad, diffButtonSets, firstActiveGamepad,
+} from '../core/gamepad';
 import { createEngine } from '../engine';
 import type { EmulatorEngine, EngineStatus } from '../engine/types';
 import { formatEngineLog } from '../engine/types';
@@ -9,7 +12,7 @@ import {
 } from '../core/library';
 import {
   IconCamera, IconCopy, IconFullscreen, IconLoad, IconPause, IconPlay, IconRefresh,
-  IconSave, IconTerminal, IconTrash,
+  IconSave, IconTerminal, IconTrash, IconGamepad,
 } from './icons';
 
 export interface BootRequest {
@@ -24,6 +27,7 @@ interface PlayerProps {
 }
 
 const SLOT_COUNT = 4;
+const EMPTY_PAD_SET: ReadonlySet<PadButton> = new Set();
 
 export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -244,6 +248,47 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
     };
   }, [keyMap, pressButton]);
 
+  // Gamepad (wired & wireless) — standard mapping, polled once per frame and
+  // fed through the same pressButton() path as keyboard/touch. Wireless vs
+  // wired is invisible to the Gamepad API; once the OS pairs the pad it works.
+  const [gamepadName, setGamepadName] = useState<string | null>(null);
+  const gamepadButtonsRef = useRef<ReadonlySet<PadButton>>(new Set());
+  const nonStandardLoggedRef = useRef(false);
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return;
+    let frame = 0;
+    const poll = () => {
+      frame = window.requestAnimationFrame(poll);
+      let active: Gamepad | null = null;
+      try {
+        active = firstActiveGamepad<Gamepad>(navigator.getGamepads());
+      } catch {
+        active = null;
+      }
+      const name = active ? describeGamepad(active.id) : null;
+      setGamepadName((prev) => (prev === name ? prev : name));
+      if (active && active.mapping && active.mapping !== 'standard' && !nonStandardLoggedRef.current) {
+        nonStandardLoggedRef.current = true;
+        appendLog(`Gamepad "${describeGamepad(active.id)}" reports mapping "${active.mapping}" — only standard-layout pads are supported; button mapping will be approximate.`, 'warn');
+      }
+      const held = active ? computePressedButtons(active) : EMPTY_PAD_SET;
+      for (const { button, pressed: isPressed } of diffButtonSets(gamepadButtonsRef.current, held)) {
+        pressButton(button, isPressed);
+      }
+      gamepadButtonsRef.current = held;
+    };
+    frame = window.requestAnimationFrame(poll);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      // Release anything still held so the core never sees a stuck key.
+      const leftover = gamepadButtonsRef.current;
+      gamepadButtonsRef.current = new Set();
+      for (const button of leftover) {
+        try { pressButton(button, false); } catch { /* engine may already be disposed */ }
+      }
+    };
+  }, [pressButton, appendLog]);
+
   const onPauseResume = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -292,8 +337,13 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
               : 'Boot a game from the Library, or press START in the attract screen of the demo core.'}
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <span className={`chip ${status === 'running' ? 'green' : status === 'error' ? 'red' : 'gold'}`}>{status.toUpperCase()}</span>
+          {gamepadName && (
+            <span className="chip plain" title="Standard-layout gamepad — face buttons map to ✕◯◻△, D-pad and left stick map to the D-pad">
+              <IconGamepad size={11} /> {gamepadName}
+            </span>
+          )}
           {loadSettings().showFps && <span className="chip plain">{fps} FPS · FRAME {frame}</span>}
         </div>
       </div>

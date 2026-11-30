@@ -15,11 +15,11 @@ typed, tested, persistent, and honest about what runs where.
 | Area | What works |
 |---|---|
 | **Library** | Drag & drop `.iso`/`.img`/`.bin`/`.elf` import, automatic parsing of `SYSTEM.CNF` (BOOT2, VMODE, VER), serial + region detection, procedural cover art, persistent storage via IndexedDB, one-click boot |
-| **Player** | 640×448 canvas, fullscreen, screenshot (PNG), pause/reset, **save states** (4 slots, thumbnails, IndexedDB), structured console log with copy/clear, on-screen **touch controller** + physical keyboard (remappable), live FPS/frame stats |
+| **Player** | 640×448 canvas, fullscreen, screenshot (PNG), pause/reset, **save states** (4 slots, thumbnails, IndexedDB), structured console log with copy/clear, on-screen **touch controller** + physical keyboard (remappable) + **gamepads** (wired & wireless, standard layout, auto-detected), live FPS/frame stats |
 | **Inspector** | In-browser **ISO9660 reader** (2048/2336/2352-byte sectors incl. raw dumps), `SYSTEM.CNF` viewer, file tree with search + per-file extraction, **PS2 ELF parser** (header, program headers, sections, symbols), and an **R5900 (Emotion Engine) disassembler** — base MIPS IV + EE MMI + COP0/COP1, with the entry point auto-located |
 | **Engines** | `DemoEngine` — a real, playable software "virtual console" so the app is interactive with zero assets. `WasmPlayEngine` — adapter for the upstream Play! **WebAssembly** build (WebGL2), with a proper LRU disc-sector cache instead of per-read `Blob.slice()` |
 | **Settings** | Renderer select, resolution scale (1–4×), VSync, volume, language, **controller rebinding** with `localStorage` persistence, settings export/import, danger zone |
-| **Tests** | 40 unit tests (vitest) covering the ISO9660/ELF parsers and the disassembler against synthetic fixtures |
+| **Tests** | 53 unit tests (vitest) covering the ISO9660/ELF parsers, the disassembler and the gamepad adapter against synthetic fixtures |
 
 Legal note: no BIOS dump is ever needed (the upstream core uses HLE — a high-level emulation BIOS), and no game
 data is distributed or uploaded anywhere; files stay in your browser. Use disc dumps of media you own.
@@ -77,7 +77,26 @@ web-build caveats (no JIT page invalidation, FP rounding mode, no pause/savestat
 ## Keyboard map (defaults, remappable)
 
 Arrows = D-Pad · `Z` ✕ · `X` ◯ · `A` ◻ · `S` △ · `Enter` Start · `Backspace` Select ·
-`1/2/3` L1/L2/L3 · `8/9/0` R1/R2/R3 · `T/G/F/H` left stick · `I/K/J/L` right stick
+`1/2/3` L1/L2/L3 · `8/9/0` R1/R2/R3
+
+## Gamepad support (wired & wireless)
+
+Plug in — or pair over Bluetooth — any **standard-mapping** gamepad (XInput layouts, Xbox controllers,
+DualShock 4, DualSense, most modern Bluetooth pads). The Gamepad API does not distinguish wired from wireless:
+once the OS pairs it, the **Player** tab picks it up automatically (no configuration), shows a
+`pad name` badge in the header, and routes its input through the same path as the keyboard.
+
+| Pad input | PS2 |
+|---|---|
+| A / ✕ · B / ◯ · X / ◻ · Y / △ | CROSS · CIRCLE · SQUARE · TRIANGLE |
+| LB · RB | L1 · R1 |
+| LT · RT (analog triggers, ≥ 50%) | L2 · R2 |
+| Back / Share · Start / Options | SELECT · START |
+| L3 · R3 | L3 · R3 |
+| D-pad **and** left stick (digital, 0.45 deadzone) | D-Pad |
+
+The right stick is intentionally unused — the engine interface has no analog path yet. Non-standard mappings
+(`mapping: ""`) are detected and flagged in the console log; Home/Guide and touchpad clicks have no PS2 equivalent and are ignored.
 
 ## How this maps to upstream Play!
 
