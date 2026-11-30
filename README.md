@@ -15,7 +15,7 @@ typed, tested, persistent, and honest about what runs where.
 | Area | What works |
 |---|---|
 | **Library** | Drag & drop `.iso`/`.img`/`.bin`/`.elf` import, automatic parsing of `SYSTEM.CNF` (BOOT2, VMODE, VER), serial + region detection, procedural cover art, persistent storage via IndexedDB, one-click boot |
-| **Player** | 640×448 canvas, fullscreen, screenshot (PNG), pause/reset, **save states** (4 slots, thumbnails, IndexedDB), structured console log with copy/clear, on-screen **touch controller** + physical keyboard (remappable) + **gamepads** (wired & wireless, standard layout, auto-detected), live FPS/frame stats |
+| **Player** | 640×448 canvas, fullscreen, screenshot (PNG), pause/reset, **save states** (4 slots, thumbnails, IndexedDB), structured console log with copy/clear, on-screen **touch controller** + physical keyboard (remappable) + **gamepads** (wired & wireless, standard layout, auto-detected, remappable in Settings), live FPS/frame stats |
 | **Inspector** | In-browser **ISO9660 reader** (2048/2336/2352-byte sectors incl. raw dumps), `SYSTEM.CNF` viewer, file tree with search + per-file extraction, **PS2 ELF parser** (header, program headers, sections, symbols), and an **R5900 (Emotion Engine) disassembler** — base MIPS IV + EE MMI + COP0/COP1, with the entry point auto-located |
 | **Engines** | `DemoEngine` — a real, playable software "virtual console" so the app is interactive with zero assets. `WasmPlayEngine` — adapter for the upstream Play! **WebAssembly** build (WebGL2), with a proper LRU disc-sector cache instead of per-read `Blob.slice()` |
 | **Settings** | Renderer select, resolution scale (1–4×), VSync, volume, language, **controller rebinding** with `localStorage` persistence, settings export/import, danger zone |
@@ -93,10 +93,15 @@ once the OS pairs it, the **Player** tab picks it up automatically (no configura
 | LT · RT (analog triggers, ≥ 50%) | L2 · R2 |
 | Back / Share · Start / Options | SELECT · START |
 | L3 · R3 | L3 · R3 |
-| D-pad **and** left stick (digital, 0.45 deadzone) | D-Pad |
+| D-pad **and** left stick (digital, configurable deadzone) | D-Pad |
 
 The right stick is intentionally unused — the engine interface has no analog path yet. Non-standard mappings
 (`mapping: ""`) are detected and flagged in the console log; Home/Guide and touchpad clicks have no PS2 equivalent and are ignored.
+
+**Where the settings live:** Settings → **Gamepad (wired & wireless)** — toggle gamepad input, toggle left-stick-as-D-pad,
+adjust the stick deadzone (10–90%), and **remap every PS2 button by pressing the physical pad button**
+(click the binding, then press the gamepad button; `Esc` cancels). Changes apply live — no reload, no remount.
+The binding is stored in localStorage alongside the keyboard map and is included in settings export/import.
 
 ## How this maps to upstream Play!
 

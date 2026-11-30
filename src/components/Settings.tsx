@@ -4,9 +4,10 @@ import {
   type AppSettings, type Language,
 } from '../core/settings';
 import { DEFAULT_KEY_MAP, PAD_BUTTONS, formatKey } from '../core/ps2';
+import { STANDARD_BUTTON_LABELS, defaultIndexFor } from '../core/gamepad';
 import { clearAllData } from '../core/library';
 import {
-  IconDownload, IconKeyboard, IconMonitor, IconTrash, IconUpload, IconVolume, IconInfo,
+  IconDownload, IconGamepad, IconKeyboard, IconMonitor, IconTrash, IconUpload, IconVolume, IconInfo,
 } from './icons';
 
 interface SettingsProps {
@@ -18,7 +19,16 @@ const REBINDABLE = PAD_BUTTONS;
 export function Settings({ notify }: SettingsProps) {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [listeningFor, setListeningFor] = useState<string | null>(null);
+  const [padListeningFor, setPadListeningFor] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
+
+  const updateGamepad = useCallback((patch: Partial<AppSettings['gamepad']>) => {
+    setSettings((prev) => {
+      const next = { ...prev, gamepad: { ...prev.gamepad, ...patch } };
+      saveSettings(next);
+      return next;
+    });
+  }, []);
 
   const update = useCallback((patch: Partial<AppSettings>) => {
     setSettings((prev) => {
@@ -47,6 +57,52 @@ export function Settings({ notify }: SettingsProps) {
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
   }, [listeningFor, notify]);
+
+  // Rebinding: capture the next button on the first connected gamepad.
+  // Escape cancels; a short arm delay prevents the click from binding itself.
+  useEffect(() => {
+    if (!padListeningFor) return;
+    const started = performance.now();
+    let raf = 0;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      if (performance.now() - started < 300) return;
+      const pads = typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function'
+        ? navigator.getGamepads()
+        : [];
+      for (const pad of pads) {
+        if (!pad) continue;
+        for (let i = 0; i < pad.buttons.length; i++) {
+          const btn = pad.buttons[i];
+          if (btn && (btn.pressed || btn.value >= 0.5)) {
+            setSettings((prev) => {
+              const next = {
+                ...prev,
+                gamepad: { ...prev.gamepad, map: { ...prev.gamepad.map, [padListeningFor]: i } },
+              };
+              saveSettings(next);
+              return next;
+            });
+            notify(`Bound ${padListeningFor} → ${STANDARD_BUTTON_LABELS[i] ?? `button ${i}`}`, 'success');
+            setPadListeningFor(null);
+            return;
+          }
+        }
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code === 'Escape') {
+        event.preventDefault();
+        setPadListeningFor(null);
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [padListeningFor, notify]);
 
   const resetKeyMap = useCallback(() => {
     setSettings((prev) => {
@@ -78,6 +134,11 @@ export function Settings({ notify }: SettingsProps) {
   }, [notify]);
 
   const keyFor = (button: string) => settings.keyMap[button] ?? DEFAULT_KEY_MAP[button as keyof typeof DEFAULT_KEY_MAP];
+  const padIndexFor = (button: string) => settings.gamepad.map[button] ?? defaultIndexFor(button as Parameters<typeof defaultIndexFor>[0]);
+  const padLabelFor = (button: string) => {
+    const idx = padIndexFor(button);
+    return idx === undefined ? 'unbound' : STANDARD_BUTTON_LABELS[idx] ?? `button ${idx}`;
+  };
 
   return (
     <div className="view" aria-label="Settings">
@@ -172,6 +233,41 @@ export function Settings({ notify }: SettingsProps) {
                 e.target.value = '';
               }}
             />
+          </div>
+        </section>
+
+        <section className="panel-section" style={{ gridColumn: '1 / -1' }}>
+          <h3><IconGamepad size={17} /> Gamepad (wired &amp; wireless)</h3>
+          <p className="hint">Standard-mapping controllers (XInput / Xbox / DualShock 4 / DualSense / most Bluetooth pads) are auto-detected — pair with the OS, no driver needed. Face buttons map to ✕◯◻△ by default; remap any button below. Changes apply live, no reload.</p>
+          <div className="field">
+            <label htmlFor="gamepad-enabled">Enable gamepad input</label>
+            <input id="gamepad-enabled" type="checkbox" className="toggle" checked={settings.gamepad.enabled} onChange={(e) => updateGamepad({ enabled: e.target.checked })} />
+          </div>
+          <div className="field">
+            <label htmlFor="gamepad-stick">Left stick acts as D-pad<small>Digital directions with the deadzone below</small></label>
+            <input id="gamepad-stick" type="checkbox" className="toggle" checked={settings.gamepad.leftStickAsDpad} disabled={!settings.gamepad.enabled} onChange={(e) => updateGamepad({ leftStickAsDpad: e.target.checked })} />
+          </div>
+          <div className="field">
+            <label htmlFor="gamepad-deadzone">Stick deadzone<small>{Math.round(settings.gamepad.deadzone * 100)}% — ignore drift inside this radius</small></label>
+            <input id="gamepad-deadzone" type="range" min={10} max={90} step={5} value={Math.round(settings.gamepad.deadzone * 100)} disabled={!settings.gamepad.enabled} className="input" onChange={(e) => updateGamepad({ deadzone: Number(e.target.value) / 100 })} />
+          </div>
+          <div className="key-rows">
+            {REBINDABLE.map((button) => (
+              <div className="key-row" key={button}>
+                <span className="btn-name">{button}</span>
+                <button
+                  className={`rebind-btn${padListeningFor === button ? ' listening' : ''}`}
+                  onClick={() => setPadListeningFor(padListeningFor === button ? null : button)}
+                  disabled={!settings.gamepad.enabled}
+                  aria-label={`Remap ${button} on the gamepad`}
+                >
+                  {padListeningFor === button ? 'press pad button…' : padLabelFor(button)}
+                </button>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <button className="btn btn-sm" onClick={() => { updateGamepad({ map: {} }); notify('Gamepad map reset to standard layout.', 'info'); }}>Reset to standard layout</button>
           </div>
         </section>
 

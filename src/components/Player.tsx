@@ -197,6 +197,14 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
     return () => window.removeEventListener('ewb:settings-changed', handler);
   }, [buildKeyMap]);
 
+  // Gamepad config — reactive via the same settings event.
+  const [gamepadCfg, setGamepadCfg] = useState(() => loadSettings().gamepad);
+  useEffect(() => {
+    const handler = () => setGamepadCfg(loadSettings().gamepad);
+    window.addEventListener('ewb:settings-changed', handler);
+    return () => window.removeEventListener('ewb:settings-changed', handler);
+  }, []);
+
   const pressButton = useCallback((button: PadButton, isPressed: boolean) => {
     const engine = engineRef.current;
     setPressed((prev) => {
@@ -255,7 +263,10 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
   const gamepadButtonsRef = useRef<ReadonlySet<PadButton>>(new Set());
   const nonStandardLoggedRef = useRef(false);
   useEffect(() => {
-    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return;
+    if (!gamepadCfg.enabled || typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      setGamepadName(null);
+      return;
+    }
     let frame = 0;
     const poll = () => {
       frame = window.requestAnimationFrame(poll);
@@ -271,7 +282,13 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
         nonStandardLoggedRef.current = true;
         appendLog(`Gamepad "${describeGamepad(active.id)}" reports mapping "${active.mapping}" — only standard-layout pads are supported; button mapping will be approximate.`, 'warn');
       }
-      const held = active ? computePressedButtons(active) : EMPTY_PAD_SET;
+      const held = active
+        ? computePressedButtons(active, {
+            map: gamepadCfg.map,
+            deadzone: gamepadCfg.deadzone,
+            stickAsDpad: gamepadCfg.leftStickAsDpad,
+          })
+        : EMPTY_PAD_SET;
       for (const { button, pressed: isPressed } of diffButtonSets(gamepadButtonsRef.current, held)) {
         pressButton(button, isPressed);
       }
@@ -287,7 +304,7 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
         try { pressButton(button, false); } catch { /* engine may already be disposed */ }
       }
     };
-  }, [pressButton, appendLog]);
+  }, [pressButton, appendLog, gamepadCfg]);
 
   const onPauseResume = useCallback(() => {
     const engine = engineRef.current;

@@ -13,7 +13,16 @@
  * interface has no analog/rumble path yet.
  */
 
-import type { PadButton } from './ps2';
+import { PAD_BUTTONS, type PadButton } from './ps2';
+
+/** Human-readable label per standard-layout button index, for the settings UI. */
+export const STANDARD_BUTTON_LABELS: readonly string[] = [
+  'A / ✕', 'B / ◯', 'X / ◻', 'Y / △',
+  'LB (L1)', 'RB (R1)', 'LT (L2, analog)', 'RT (R2, analog)',
+  'Back (Select)', 'Start', 'L3', 'R3',
+  'D-Pad Up', 'D-Pad Down', 'D-Pad Left', 'D-Pad Right',
+  'Guide / Home', 'Touchpad click',
+] as const;
 
 /** Standard Gamepad button index → PS2 button. Entries for Home/Guide/touchpad are undefined. */
 export const GAMEPAD_BUTTON_MAP: readonly (PadButton | undefined)[] = [
@@ -37,7 +46,6 @@ export const GAMEPAD_BUTTON_MAP: readonly (PadButton | undefined)[] = [
   // 17 = Touchpad click (DualShock/DualSense) — ignored
 ] as const;
 
-export const TRIGGER_INDICES = new Set([6, 7]);
 /** Digital threshold for triggers and stick direction. */
 export const GAMEPAD_THRESHOLD = 0.5;
 /** Left stick deflection needed to register as a D-pad direction. */
@@ -57,33 +65,69 @@ export interface GamepadLike {
   readonly axes: readonly number[];
 }
 
+/** Default index a PS2 button is bound to without user overrides. */
+export function defaultIndexFor(button: PadButton): number | undefined {
+  const idx = GAMEPAD_BUTTON_MAP.indexOf(button);
+  return idx >= 0 ? idx : undefined;
+}
+
+/**
+ * Build the effective index → PadButton map for a gamepad, applying the user's
+ * per-button overrides on top of the standard layout. An override wins over
+ * whatever currently occupies the target index (last write wins).
+ */
+export function buildEffectiveIndexMap(overrides: Record<string, number>): (PadButton | undefined)[] {
+  const map = GAMEPAD_BUTTON_MAP.slice();
+  const known = new Set<string>(PAD_BUTTONS);
+  for (const [button, index] of Object.entries(overrides)) {
+    if (!known.has(button)) continue;
+    if (!Number.isInteger(index) || index < 0 || index >= 64) continue;
+    for (let i = 0; i < map.length; i++) if (map[i] === button) map[i] = undefined;
+    while (map.length <= index) map.push(undefined);
+    map[index] = button as PadButton;
+  }
+  return map;
+}
+
 function buttonValue(btn: GamepadButtonLike | undefined): number {
   if (!btn) return 0;
   return typeof btn.value === 'number' ? btn.value : btn.pressed ? 1 : 0;
 }
 
+export interface ComputeOptions {
+  /** PS2 button → gamepad button index overrides (see buildEffectiveIndexMap). */
+  map?: Record<string, number>;
+  /** Left-stick deadzone, clamped to 0.05–0.95. */
+  deadzone?: number;
+  /** Left stick registers as a digital D-pad (default true). */
+  stickAsDpad?: boolean;
+}
+
 /**
  * Compute the PS2 buttons currently held on a standard-layout pad.
- * The left stick acts as a digital D-pad; the right stick is unused.
+ * The left stick acts as a digital D-pad unless disabled; the right stick is unused.
  */
-export function computePressedButtons(gp: GamepadLike, stickDeadzone = STICK_DEADZONE): Set<PadButton> {
+export function computePressedButtons(gp: GamepadLike, options: ComputeOptions = {}): Set<PadButton> {
+  const deadzone = Math.min(0.95, Math.max(0.05, options.deadzone ?? STICK_DEADZONE));
+  const stickAsDpad = options.stickAsDpad ?? true;
+  const indexMap = options.map && Object.keys(options.map).length > 0
+    ? buildEffectiveIndexMap(options.map)
+    : GAMEPAD_BUTTON_MAP;
   const out = new Set<PadButton>();
-  for (let i = 0; i < GAMEPAD_BUTTON_MAP.length; i++) {
-    const target = GAMEPAD_BUTTON_MAP[i];
+  for (let i = 0; i < indexMap.length; i++) {
+    const target = indexMap[i];
     if (!target) continue;
     const value = buttonValue(gp.buttons[i]);
-    if (TRIGGER_INDICES.has(i)) {
-      if (value >= GAMEPAD_THRESHOLD) out.add(target);
-    } else if (value >= GAMEPAD_THRESHOLD) {
-      out.add(target);
-    }
+    if (value >= GAMEPAD_THRESHOLD) out.add(target);
   }
-  const x = gp.axes[0] ?? 0;
-  const y = gp.axes[1] ?? 0;
-  if (x <= -stickDeadzone) out.add('LEFT');
-  else if (x >= stickDeadzone) out.add('RIGHT');
-  if (y <= -stickDeadzone) out.add('UP');
-  else if (y >= stickDeadzone) out.add('DOWN');
+  if (stickAsDpad) {
+    const x = gp.axes[0] ?? 0;
+    const y = gp.axes[1] ?? 0;
+    if (x <= -deadzone) out.add('LEFT');
+    else if (x >= deadzone) out.add('RIGHT');
+    if (y <= -deadzone) out.add('UP');
+    else if (y >= deadzone) out.add('DOWN');
+  }
   return out;
 }
 

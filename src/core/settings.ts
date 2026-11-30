@@ -6,6 +6,17 @@
 export type RendererKind = 'opengl' | 'vulkan' | 'd3d11' | 'null';
 export type Language = 'en' | 'id';
 
+export interface GamepadSettings {
+  /** Master switch for the Gamepad API adapter. */
+  enabled: boolean;
+  /** Left stick registers as a digital D-pad. */
+  leftStickAsDpad: boolean;
+  /** Left-stick deflection needed before a direction registers (0.1–0.9). */
+  deadzone: number;
+  /** PS2 button name → standard gamepad button index override. */
+  map: Record<string, number>;
+}
+
 export interface AppSettings {
   renderer: RendererKind;
   resolutionScale: 1 | 2 | 3 | 4;
@@ -16,9 +27,18 @@ export interface AppSettings {
   showFps: boolean;
   /** Keyboard code per PS2 button. */
   keyMap: Record<string, string>;
+  /** Gamepad (standard layout) behaviour. */
+  gamepad: GamepadSettings;
 }
 
 const STORAGE_KEY = 'ewb.settings.v1';
+
+export const DEFAULT_GAMEPAD_SETTINGS: GamepadSettings = {
+  enabled: true,
+  leftStickAsDpad: true,
+  deadzone: 0.45,
+  map: {},
+};
 
 export const DEFAULT_SETTINGS: AppSettings = {
   renderer: 'opengl',
@@ -29,7 +49,34 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fullscreenOnBoot: false,
   showFps: true,
   keyMap: {},
+  gamepad: { ...DEFAULT_GAMEPAD_SETTINGS, map: {} },
 };
+
+function clampDeadzone(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return DEFAULT_GAMEPAD_SETTINGS.deadzone;
+  return Math.min(0.9, Math.max(0.1, n));
+}
+
+function sanitizeGamepadMap(map: unknown): Record<string, number> {
+  if (!map || typeof map !== 'object') return {};
+  const out: Record<string, number> = {};
+  for (const [button, index] of Object.entries(map as Record<string, unknown>)) {
+    const i = Number(index);
+    if (Number.isInteger(i) && i >= 0 && i < 64) out[button] = i;
+  }
+  return out;
+}
+
+function mergeGamepad(stored: Partial<AppSettings> | undefined): GamepadSettings {
+  const gp = (stored?.gamepad ?? {}) as Partial<GamepadSettings>;
+  return {
+    enabled: typeof gp.enabled === 'boolean' ? gp.enabled : DEFAULT_GAMEPAD_SETTINGS.enabled,
+    leftStickAsDpad: typeof gp.leftStickAsDpad === 'boolean' ? gp.leftStickAsDpad : DEFAULT_GAMEPAD_SETTINGS.leftStickAsDpad,
+    deadzone: clampDeadzone(gp.deadzone ?? DEFAULT_GAMEPAD_SETTINGS.deadzone),
+    map: sanitizeGamepadMap(gp.map),
+  };
+}
 
 export function loadSettings(): AppSettings {
   try {
@@ -40,6 +87,7 @@ export function loadSettings(): AppSettings {
       ...DEFAULT_SETTINGS,
       ...parsed,
       keyMap: { ...(parsed.keyMap ?? {}) },
+      gamepad: mergeGamepad(parsed),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -66,7 +114,13 @@ export function importSettingsJson(json: string): AppSettings | null {
   try {
     const parsed = JSON.parse(json);
     if (!parsed || typeof parsed !== 'object' || !parsed.settings) return null;
-    return { ...DEFAULT_SETTINGS, ...(parsed.settings as Partial<AppSettings>) };
+    const stored = parsed.settings as Partial<AppSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...stored,
+      keyMap: { ...(stored.keyMap ?? {}) },
+      gamepad: mergeGamepad(stored),
+    };
   } catch {
     return null;
   }

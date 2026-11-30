@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   computePressedButtons, describeGamepad, diffButtonSets, firstActiveGamepad,
-  GAMEPAD_BUTTON_MAP, type GamepadLike,
+  buildEffectiveIndexMap, defaultIndexFor,
+  GAMEPAD_BUTTON_MAP, STANDARD_BUTTON_LABELS, type GamepadLike,
 } from '../core/gamepad';
 import type { PadButton } from '../core/ps2';
 
@@ -120,5 +121,55 @@ describe('diffButtonSets', () => {
   it('returns an empty array when nothing changed', () => {
     const held = new Set<PadButton>(['TRIANGLE']);
     expect(diffButtonSets(held, new Set(held))).toEqual([]);
+  });
+});
+
+describe('buildEffectiveIndexMap', () => {
+  it('returns the standard layout when there are no overrides', () => {
+    expect(buildEffectiveIndexMap({})).toEqual([...GAMEPAD_BUTTON_MAP]);
+  });
+
+  it('moves a button to an override index and keeps the rest standard', () => {
+    const map = buildEffectiveIndexMap({ CROSS: 5 /* onto RB's slot */ });
+    expect(map[5]).toBe('CROSS');
+    expect(map[0]).toBeUndefined(); // ✕ left its default slot
+  });
+
+  it('an override wins the target slot, detaching the previous occupant', () => {
+    const map = buildEffectiveIndexMap({ L2: 0 });
+    expect(map[0]).toBe('L2');
+    expect(defaultIndexFor('L2')).toBe(6);
+    expect(map[6]).toBeUndefined();
+  });
+
+  it('ignores unknown buttons and out-of-range indices', () => {
+    expect(buildEffectiveIndexMap({ NOT_A_BUTTON: 2, CROSS: -1, CIRCLE: 99 }))
+      .toEqual([...GAMEPAD_BUTTON_MAP]);
+  });
+});
+
+describe('computePressedButtons with options', () => {
+  it('honours a remapped button index', () => {
+    const pad = withButton(mockPad(), 2, 1); // X pressed
+    expect(computePressedButtons(pad, { map: { CROSS: 2 } }).has('CROSS')).toBe(true);
+    // …and the default index 0 no longer triggers CROSS.
+    expect(computePressedButtons(withButton(mockPad(), 0, 1), { map: { CROSS: 2 } }).has('CROSS')).toBe(false);
+  });
+
+  it('respects the deadzone option for the left stick', () => {
+    const pad = mockPad({ axes: [-0.5, 0, 0, 0] });
+    expect(computePressedButtons(pad, { stickAsDpad: true, deadzone: 0.3 }).has('LEFT')).toBe(true);
+    expect(computePressedButtons(pad, { stickAsDpad: true, deadzone: 0.6 }).has('LEFT')).toBe(false);
+  });
+
+  it('can disable the left-stick D-pad entirely', () => {
+    const pad = mockPad({ axes: [-0.9, 0, 0, 0] });
+    expect(computePressedButtons(pad, { stickAsDpad: false }).has('LEFT')).toBe(false);
+  });
+
+  it('has a label for every mapped standard index', () => {
+    GAMEPAD_BUTTON_MAP.forEach((button, index) => {
+      expect(STANDARD_BUTTON_LABELS[index], `index ${index} (${button ?? 'ignored'})`).toBeTruthy();
+    });
   });
 });
