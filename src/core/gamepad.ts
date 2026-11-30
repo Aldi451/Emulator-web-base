@@ -176,3 +176,57 @@ export function pickPreferredPad<T extends GamepadLike>(pads: ArrayLike<T | null
   }
   return firstActiveGamepad(pads);
 }
+
+export interface PadPortAssignment {
+  enabled: boolean;
+  /** 'off' | 'auto' | exact Gamepad.id */
+  gamepad: string;
+}
+
+/**
+ * Resolve which pad (if any) drives each port.
+ *
+ * Rules, in port order (P1 → P4):
+ *  - disabled ports and ports with gamepad 'off' get null;
+ *  - a port bound to a specific Gamepad.id takes that pad — a pad already
+ *    claimed by a lower port cannot be claimed twice (first port wins);
+ *  - a port on 'auto' takes the first connected pad not already claimed.
+ */
+export function assignPadsToPorts<T extends GamepadLike>(
+  pads: ArrayLike<T | null>,
+  ports: readonly PadPortAssignment[],
+): (T | null)[] {
+  const used = new Set<number>();
+  const resolved: (T | null)[] = new Array(ports.length).fill(null);
+  const findPad = (id: string): number => {
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i];
+      if (gp && gp.connected && gp.id === id) return i;
+    }
+    return -1;
+  };
+  // Pass 1: explicit id bindings (lower port wins a contested pad).
+  ports.forEach((port, portIndex) => {
+    if (!port.enabled || port.gamepad === 'off' || port.gamepad === 'auto') return;
+    const idx = findPad(port.gamepad);
+    if (idx >= 0 && !used.has(idx)) {
+      used.add(idx);
+      resolved[portIndex] = pads[idx];
+    }
+  });
+  // Pass 2: 'auto' ports take the first unclaimed connected pad.
+  ports.forEach((port, portIndex) => {
+    if (!port.enabled || port.gamepad === 'off') return;
+    if (resolved[portIndex]) return;
+    if (port.gamepad !== 'auto') return; // explicit binding, already handled
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i];
+      if (gp && gp.connected && !used.has(i)) {
+        used.add(i);
+        resolved[portIndex] = gp;
+        break;
+      }
+    }
+  });
+  return resolved;
+}

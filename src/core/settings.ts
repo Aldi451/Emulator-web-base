@@ -7,16 +7,30 @@ export type RendererKind = 'opengl' | 'vulkan' | 'd3d11' | 'null';
 export type Language = 'en' | 'id';
 
 export interface GamepadSettings {
-  /** Master switch for the Gamepad API adapter. */
-  enabled: boolean;
   /** Left stick registers as a digital D-pad. */
   leftStickAsDpad: boolean;
   /** Left-stick deflection needed before a direction registers (0.1–0.9). */
   deadzone: number;
   /** PS2 button name → standard gamepad button index override. */
   map: Record<string, number>;
-  /** 'auto' = first connected pad; otherwise the exact Gamepad.id to prefer. */
-  deviceId: string;
+}
+
+export type GamepadPortChoice = 'off' | 'auto' | (string & {});
+/** PS2-style controller port. Ports are 0-indexed internally, shown as P1–P4. */
+export interface PadPort {
+  /** Master checklist switch — is a player sitting at this port? */
+  enabled: boolean;
+  /** Physical keyboard drives this port. */
+  keyboard: boolean;
+  /** 'off' | 'auto' (first unclaimed connected pad) | exact Gamepad.id */
+  gamepad: GamepadPortChoice;
+}
+
+export const PORT_COUNT = 4;
+
+export interface ControllerSettings {
+  /** Exactly PORT_COUNT entries, port 0 = Player 1. */
+  ports: PadPort[];
 }
 
 export interface AppSettings {
@@ -29,20 +43,31 @@ export interface AppSettings {
   showFps: boolean;
   /** Keyboard code per PS2 button. */
   keyMap: Record<string, string>;
-  /** Gamepad (standard layout) behaviour. */
+  /** Gamepad tuning shared by every port (standard layout). */
   gamepad: GamepadSettings;
-  /** Master switch for physical keyboard input. */
-  keyboardEnabled: boolean;
+  /** Per-port controller assignment — the "how many players" checklist. */
+  controller: ControllerSettings;
 }
 
 const STORAGE_KEY = 'ewb.settings.v1';
 
 export const DEFAULT_GAMEPAD_SETTINGS: GamepadSettings = {
-  enabled: true,
   leftStickAsDpad: true,
   deadzone: 0.45,
   map: {},
-  deviceId: 'auto',
+};
+
+export function defaultPorts(): PadPort[] {
+  return [
+    { enabled: true, keyboard: true, gamepad: 'auto' },
+    { enabled: false, keyboard: false, gamepad: 'auto' },
+    { enabled: false, keyboard: false, gamepad: 'auto' },
+    { enabled: false, keyboard: false, gamepad: 'auto' },
+  ];
+}
+
+export const DEFAULT_CONTROLLER_SETTINGS: ControllerSettings = {
+  ports: defaultPorts(),
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -55,7 +80,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showFps: true,
   keyMap: {},
   gamepad: { ...DEFAULT_GAMEPAD_SETTINGS, map: {} },
-  keyboardEnabled: true,
+  controller: { ports: defaultPorts() },
 };
 
 function clampDeadzone(value: unknown): number {
@@ -74,15 +99,54 @@ function sanitizeGamepadMap(map: unknown): Record<string, number> {
   return out;
 }
 
+/** Legacy fields from builds ≤ gamepad-settings (enabled / deviceId toggles). */
+interface LegacyGamepad extends Partial<GamepadSettings> {
+  enabled?: boolean;
+  deviceId?: string;
+}
+
 function mergeGamepad(stored: Partial<AppSettings> | undefined): GamepadSettings {
-  const gp = (stored?.gamepad ?? {}) as Partial<GamepadSettings>;
+  const gp = (stored?.gamepad ?? {}) as LegacyGamepad;
   return {
-    enabled: typeof gp.enabled === 'boolean' ? gp.enabled : DEFAULT_GAMEPAD_SETTINGS.enabled,
     leftStickAsDpad: typeof gp.leftStickAsDpad === 'boolean' ? gp.leftStickAsDpad : DEFAULT_GAMEPAD_SETTINGS.leftStickAsDpad,
     deadzone: clampDeadzone(gp.deadzone ?? DEFAULT_GAMEPAD_SETTINGS.deadzone),
     map: sanitizeGamepadMap(gp.map),
-    deviceId: typeof gp.deviceId === 'string' && gp.deviceId.length > 0 ? gp.deviceId.slice(0, 128) : 'auto',
   };
+}
+
+function sanitizePort(raw: unknown): PadPort | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Partial<PadPort>;
+  return {
+    enabled: typeof p.enabled === 'boolean' ? p.enabled : false,
+    keyboard: typeof p.keyboard === 'boolean' ? p.keyboard : false,
+    gamepad: typeof p.gamepad === 'string' && p.gamepad.length > 0 ? p.gamepad.slice(0, 128) : 'off',
+  };
+}
+
+/**
+ * Resolve the 4 controller ports, migrating legacy flat settings when needed:
+ * keyboardEnabled=false → P1 keyboard off; gamepad.enabled=false → P1 pad off;
+ * gamepad.deviceId → P1 preferred pad id.
+ */
+export function mergeControllerSettings(stored: Partial<AppSettings> | undefined): ControllerSettings {
+  const ports = stored?.controller?.ports;
+  if (Array.isArray(ports) && ports.length === PORT_COUNT) {
+    const cleaned = ports.map(sanitizePort);
+    if (cleaned.every((p): p is PadPort => p !== null)) {
+      return { ports: cleaned };
+    }
+  }
+  // Legacy migration.
+  const legacy = stored as (Partial<AppSettings> & { keyboardEnabled?: boolean }) | undefined;
+  const gp = (stored?.gamepad ?? {}) as LegacyGamepad;
+  const portsOut = defaultPorts().map((p) => ({ ...p, enabled: false, keyboard: false, gamepad: 'off' as GamepadPortChoice }));
+  portsOut[0] = {
+    enabled: true,
+    keyboard: legacy?.keyboardEnabled !== false,
+    gamepad: gp.enabled === false ? 'off' : (typeof gp.deviceId === 'string' && gp.deviceId ? gp.deviceId : 'auto'),
+  };
+  return { ports: portsOut };
 }
 
 export function loadSettings(): AppSettings {
@@ -95,7 +159,7 @@ export function loadSettings(): AppSettings {
       ...parsed,
       keyMap: { ...(parsed.keyMap ?? {}) },
       gamepad: mergeGamepad(parsed),
-      keyboardEnabled: typeof parsed.keyboardEnabled === 'boolean' ? parsed.keyboardEnabled : true,
+      controller: mergeControllerSettings(parsed),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -128,7 +192,7 @@ export function importSettingsJson(json: string): AppSettings | null {
       ...stored,
       keyMap: { ...(stored.keyMap ?? {}) },
       gamepad: mergeGamepad(stored),
-      keyboardEnabled: typeof stored.keyboardEnabled === 'boolean' ? stored.keyboardEnabled : true,
+      controller: mergeControllerSettings(stored),
     };
   } catch {
     return null;

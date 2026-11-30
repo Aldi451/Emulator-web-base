@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computePressedButtons, describeGamepad, diffButtonSets, firstActiveGamepad,
-  buildEffectiveIndexMap, defaultIndexFor, pickPreferredPad,
+  buildEffectiveIndexMap, defaultIndexFor, pickPreferredPad, assignPadsToPorts,
   GAMEPAD_BUTTON_MAP, STANDARD_BUTTON_LABELS, type GamepadLike,
 } from '../core/gamepad';
 import type { PadButton } from '../core/ps2';
@@ -197,5 +197,56 @@ describe('pickPreferredPad', () => {
 
   it('returns null when nothing is connected', () => {
     expect(pickPreferredPad([null, mockPad({ connected: false })], 'auto')).toBeNull();
+  });
+});
+
+describe('assignPadsToPorts', () => {
+  const a = mockPad({ id: 'pad-a' });
+  const b = mockPad({ id: 'pad-b' });
+  const ports = (list: Array<{ enabled: boolean; gamepad: string }>) => list;
+
+  it('assigns nothing to disabled or empty ports', () => {
+    const out = assignPadsToPorts([a, b], ports([
+      { enabled: false, gamepad: 'auto' },
+      { enabled: true, gamepad: 'off' },
+    ]));
+    expect(out).toEqual([null, null]);
+  });
+
+  it('auto ports take the first free connected pad, in port order', () => {
+    const out = assignPadsToPorts([a, b], ports([
+      { enabled: true, gamepad: 'auto' },
+      { enabled: true, gamepad: 'auto' },
+      { enabled: true, gamepad: 'auto' },
+    ]));
+    expect(out.map((p) => p?.id ?? null)).toEqual(['pad-a', 'pad-b', null]);
+  });
+
+  it('explicit id binding wins, and auto ports skip claimed pads', () => {
+    const out = assignPadsToPorts([a, b], ports([
+      { enabled: true, gamepad: 'auto' },   // pad-a & pad-b in play; P2's explicit claim on pad-a wins
+      { enabled: true, gamepad: 'pad-a' },  // explicit — takes pad-a
+      { enabled: true, gamepad: 'auto' },   // nothing left to claim
+    ]));
+    expect(out.map((p) => p?.id ?? null)).toEqual(['pad-b', 'pad-a', null]);
+  });
+
+  it('an explicit pad already claimed by a lower port cannot be double-booked', () => {
+    const out = assignPadsToPorts([a], ports([
+      { enabled: true, gamepad: 'pad-a' },
+      { enabled: true, gamepad: 'pad-a' },
+    ]));
+    expect(out.map((p) => p?.id ?? null)).toEqual(['pad-a', null]);
+  });
+
+  it('a missing explicit pad resolves to null (status shows as not connected)', () => {
+    const out = assignPadsToPorts([a], ports([{ enabled: true, gamepad: 'pad-gone' }]));
+    expect(out).toEqual([null]);
+  });
+
+  it('ignores disconnected pads during auto assignment', () => {
+    const gone = mockPad({ id: 'pad-gone', connected: false });
+    const out = assignPadsToPorts([gone, a], ports([{ enabled: true, gamepad: 'auto' }]));
+    expect(out[0]?.id).toBe('pad-a');
   });
 });

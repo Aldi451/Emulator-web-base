@@ -40,7 +40,14 @@ export interface EmulatorEngine {
   reset(): Promise<void>;
   /** PNG data URL of the current frame, or null if nothing is rendered yet. */
   screenshot(): string | null;
-  setButton(button: PadButton, pressed: boolean): void;
+  /**
+   * Feed a pad button press/release. `port` is 0-indexed (0 = Player 1 … 3 = Player 4).
+   * Engines that only model a single pad (e.g. the upstream Play! web core) act on port 0
+   * and ignore higher ports.
+   */
+  setButton(port: number, button: PadButton, pressed: boolean): void;
+  /** Optional: hint which ports have a player assigned (multi-pad cores can show/hide ships). */
+  setActivePorts?(enabled: boolean[]): void;
   stats(): EngineStats;
   /** Serialize the running state (JSON string). Throws when unsupported. */
   saveState(): Promise<string>;

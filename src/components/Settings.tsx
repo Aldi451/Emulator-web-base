@@ -56,9 +56,6 @@ export function Settings({ notify }: SettingsProps) {
       window.removeEventListener('gamepaddisconnected', refreshPads);
     };
   }, [refreshPads]);
-  const storedPadMissing =
-    settings.gamepad.deviceId !== 'auto' &&
-    !connectedPads.some((p) => p.id === settings.gamepad.deviceId);
 
   const update = useCallback((patch: Partial<AppSettings>) => {
     setSettings((prev) => {
@@ -163,6 +160,23 @@ export function Settings({ notify }: SettingsProps) {
     });
   }, [notify]);
 
+  const updatePort = useCallback((index: number, patch: Partial<AppSettings['controller']['ports'][number]>) => {
+    setSettings((prev) => {
+      const ports = prev.controller.ports.map((p, i) => (i === index ? { ...p, ...patch } : p));
+      const next = { ...prev, controller: { ports } };
+      saveSettings(next);
+      return next;
+    });
+  }, []);
+
+  const activePlayerCount = settings.controller.ports.filter(
+    (p) => p.enabled && (p.keyboard || p.gamepad !== 'off'),
+  ).length;
+  const activePortNames = settings.controller.ports
+    .map((p, i) => (p.enabled && (p.keyboard || p.gamepad !== 'off') ? `P${i + 1}` : null))
+    .filter(Boolean)
+    .join(' ');
+
   const keyFor = (button: string) => settings.keyMap[button] ?? DEFAULT_KEY_MAP[button as keyof typeof DEFAULT_KEY_MAP];
   const padIndexFor = (button: string) => settings.gamepad.map[button] ?? defaultIndexFor(button as Parameters<typeof defaultIndexFor>[0]);
   const padLabelFor = (button: string) => {
@@ -232,16 +246,65 @@ export function Settings({ notify }: SettingsProps) {
         </section>
 
         <section className="panel-section" style={{ gridColumn: '1 / -1' }}>
-          <h3><IconGamepad size={17} /> Controller</h3>
-          <p className="hint">Keyboard and gamepad (wired or wireless) both work out of the box and can be switched off independently below. Rebinding is per device and applies live — no reload. Android (Chrome / Edge / WebView) is supported the same way via the OS gamepad subsystem.</p>
-          <div className="field">
-            <label htmlFor="keyboard-enabled">Enable keyboard</label>
-            <input id="keyboard-enabled" type="checkbox" className="toggle" checked={settings.keyboardEnabled} onChange={(e) => update({ keyboardEnabled: e.target.checked })} />
+          <h3><IconGamepad size={17} /> Controller — ports &amp; players</h3>
+          <p className="hint">Check which ports have a player in front of them — like the ports on the back of a console. Each active port can be driven by the keyboard, a gamepad, or both. Ports are assigned in order P1 → P4; an &ldquo;Auto&rdquo; pad goes to the first free port. Saves apply live — no reload. Android works the same way via the OS gamepad subsystem.</p>
+
+          <div className="port-rows" role="group" aria-label="Active controller ports">
+            {settings.controller.ports.map((port, i) => {
+              const portActive = port.enabled && (port.keyboard || port.gamepad !== 'off');
+              const connectedIds = connectedPads.map((p) => p.id);
+              const storedMissing = port.gamepad !== 'off' && port.gamepad !== 'auto' && !connectedIds.includes(port.gamepad);
+              const status = !port.enabled
+                ? 'inactive'
+                : [
+                    port.keyboard ? 'keyboard' : null,
+                    port.gamepad === 'off' ? null : port.gamepad === 'auto' ? 'pad · auto' : storedMissing ? 'pad · not connected' : 'pad · bound',
+                  ].filter(Boolean).join(' + ') || 'nothing assigned';
+              return (
+                <div className={`port-row${portActive ? ' active' : ''}`} key={i}>
+                  <label className="port-check" title={`Toggle P${i + 1} active or inactive`}>
+                    <input
+                      type="checkbox"
+                      className="toggle"
+                      checked={port.enabled}
+                      onChange={(e) => updatePort(i, { enabled: e.target.checked })}
+                      aria-label={`Player ${i + 1} active`}
+                    />
+                    <span className="port-num">P{i + 1}</span>
+                  </label>
+                  <button
+                    className={`kbd-toggle${port.keyboard ? ' on' : ''}`}
+                    disabled={!port.enabled}
+                    onClick={() => updatePort(i, { keyboard: !port.keyboard })}
+                    aria-pressed={port.keyboard}
+                    title="This port responds to the physical keyboard"
+                  >
+                    <IconKeyboard size={13} /> Keyboard
+                  </button>
+                  <select
+                    className="input port-pad-select"
+                    value={port.gamepad}
+                    disabled={!port.enabled}
+                    onChange={(e) => updatePort(i, { gamepad: e.target.value })}
+                    aria-label={`Gamepad for player ${i + 1}`}
+                    title="Which pad drives this port"
+                  >
+                    <option value="off">No pad</option>
+                    <option value="auto">Pad · Auto (first free)</option>
+                    {connectedPads.map((pad) => (
+                      <option key={pad.id} value={pad.id}>{pad.name}{pad.mapping !== 'standard' ? ' (non-standard)' : ''}</option>
+                    ))}
+                    {storedMissing && <option value={port.gamepad}>Saved pad — not connected</option>}
+                  </select>
+                  <span className={`port-status${portActive ? ' on' : ''}`}>{status}</span>
+                </div>
+              );
+            })}
           </div>
-          <div className="field">
-            <label htmlFor="gamepad-enabled">Enable gamepad (wired &amp; wireless)</label>
-            <input id="gamepad-enabled" type="checkbox" className="toggle" checked={settings.gamepad.enabled} onChange={(e) => updateGamepad({ enabled: e.target.checked })} />
-          </div>
+          <p className="ports-summary" role="status">
+            Active players: <b>{activePlayerCount}</b>{activePlayerCount > 0 ? ` — ${activePortNames}` : ' — checklist a port and assign at least one input'}
+            {connectedPads.length === 0 && <> · no pads detected — pair a controller, then <button className="linklike" onClick={refreshPads}>Refresh</button></>}
+          </p>
 
           <h4 className="subhead"><IconKeyboard size={14} /> Keyboard bindings</h4>
           <p className="hint">Click a binding, then press the new key. Defaults mirror the upstream Play! web build (Arrows · Z=✕ X=◯ A=◻ S=△ · Enter=Start · Backspace=Select). Esc cancels.</p>
@@ -276,58 +339,15 @@ export function Settings({ notify }: SettingsProps) {
             />
           </div>
 
-          <h4 className="subhead"><IconGamepad size={14} /> Gamepad device</h4>
-          <p className="hint">Standard-mapping controllers (XInput / Xbox / DualShock 4 / DualSense / most Bluetooth pads — wired or wireless) are detected by the browser via the OS. Pick which pad to play with, or leave on Auto. The player auto-falls back to the first connected pad if the chosen one is missing (e.g. different device id on Android).</p>
-          <div className="device-list" role="radiogroup" aria-label="Preferred gamepad">
-            <button
-              role="radio"
-              aria-checked={settings.gamepad.deviceId === 'auto'}
-              className={`device-row${settings.gamepad.deviceId === 'auto' ? ' selected' : ''}`}
-              disabled={!settings.gamepad.enabled}
-              onClick={() => updateGamepad({ deviceId: 'auto' })}
-            >
-              <span className="radio-dot" aria-hidden="true" />
-              <span className="device-name">Auto<small>First connected pad wins — recommended</small></span>
-            </button>
-            {connectedPads.map((pad) => (
-              <button
-                key={pad.id}
-                role="radio"
-                aria-checked={settings.gamepad.deviceId === pad.id}
-                className={`device-row${settings.gamepad.deviceId === pad.id ? ' selected' : ''}`}
-                disabled={!settings.gamepad.enabled}
-                onClick={() => updateGamepad({ deviceId: pad.id })}
-                title={pad.id}
-              >
-                <span className="radio-dot" aria-hidden="true" />
-                <span className="device-name">{pad.name}
-                  <small>{pad.mapping === 'standard' ? 'standard mapping' : pad.mapping === 'none' ? 'no mapping — approximate' : `mapping: ${pad.mapping}`}</small>
-                </span>
-              </button>
-            ))}
-            {storedPadMissing && (
-              <button className="device-row missing" disabled={!settings.gamepad.enabled} onClick={() => updateGamepad({ deviceId: 'auto' })} title={settings.gamepad.deviceId}>
-                <span className="radio-dot" aria-hidden="true" />
-                <span className="device-name">Saved pad not connected
-                  <small>{settings.gamepad.deviceId.slice(0, 60)} — click to clear to Auto</small>
-                </span>
-              </button>
-            )}
-            {connectedPads.length === 0 && (
-              <p className="hint" style={{ margin: '4px 0 0' }}>No pad detected. Pair your controller (Bluetooth) or plug it in, then press Refresh.</p>
-            )}
-          </div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-            <button className="btn btn-sm" onClick={refreshPads}>Refresh pads</button>
-          </div>
-
+          <h4 className="subhead"><IconGamepad size={14} /> Gamepad tuning</h4>
+          <p className="hint">Shared by every pad-driven port. Face buttons map to ✕◯◻△ by default; remap any button below by pressing it on the pad (Esc cancels).</p>
           <div className="field">
             <label htmlFor="gamepad-stick">Left stick acts as D-pad<small>Digital directions with the deadzone below</small></label>
-            <input id="gamepad-stick" type="checkbox" className="toggle" checked={settings.gamepad.leftStickAsDpad} disabled={!settings.gamepad.enabled} onChange={(e) => updateGamepad({ leftStickAsDpad: e.target.checked })} />
+            <input id="gamepad-stick" type="checkbox" className="toggle" checked={settings.gamepad.leftStickAsDpad} onChange={(e) => updateGamepad({ leftStickAsDpad: e.target.checked })} />
           </div>
           <div className="field">
             <label htmlFor="gamepad-deadzone">Stick deadzone<small>{Math.round(settings.gamepad.deadzone * 100)}% — ignore drift inside this radius</small></label>
-            <input id="gamepad-deadzone" type="range" min={10} max={90} step={5} value={Math.round(settings.gamepad.deadzone * 100)} disabled={!settings.gamepad.enabled} className="input" onChange={(e) => updateGamepad({ deadzone: Number(e.target.value) / 100 })} />
+            <input id="gamepad-deadzone" type="range" min={10} max={90} step={5} value={Math.round(settings.gamepad.deadzone * 100)} className="input" onChange={(e) => updateGamepad({ deadzone: Number(e.target.value) / 100 })} />
           </div>
           <div className="key-rows">
             {REBINDABLE.map((button) => (
@@ -336,7 +356,6 @@ export function Settings({ notify }: SettingsProps) {
                 <button
                   className={`rebind-btn${padListeningFor === button ? ' listening' : ''}`}
                   onClick={() => setPadListeningFor(padListeningFor === button ? null : button)}
-                  disabled={!settings.gamepad.enabled}
                   aria-label={`Remap ${button} on the gamepad`}
                 >
                   {padListeningFor === button ? 'press pad button…' : padLabelFor(button)}
