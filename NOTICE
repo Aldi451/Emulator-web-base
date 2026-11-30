@@ -1,0 +1,62 @@
+Emulator Web Base — Play! Web, Reimagined
+=========================================
+
+This project is an original work that re-implements the *web-facing* parts of
+**Play! — PlayStation 2 Emulator**, created by Jean-Philip Desjardins.
+
+Upstream project
+----------------
+  Play! — https://github.com/jpd002/Play-
+  Compatibility tracker — https://github.com/jpd002/Play-Compatibility
+  Website — https://purei.org
+  Copyright (c) 2006-2026 Jean-Philip Desjardins and contributors.
+
+  Upstream license (reproduced from License.txt, verbatim intent):
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright notice,
+      this list of conditions and the following disclaimer in the documentation
+      and/or other materials provided with the distribution.
+
+  THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS "AS IS" AND ANY
+  EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+  WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+  DISCLAIMED.
+
+What this repository contains
+-----------------------------
+  No upstream source code is copied into this repository. The TypeScript
+  implementation (ISO9660/ELF parsing, R5900 disassembly, engine adapter, UI)
+  was written from public specifications and from *inspection* of the upstream
+  codebase for API contracts and opcode tables (facts such as "LQ is opcode
+  0x1E" and "MMI sub-tables are selected by bits 10..6"). Where behavior had
+  to match the upstream web core, it mirrors the documented public bridge:
+  EMSCRIPTEN_BINDINGS exports `initVm`, `bootElf`, `bootDiscImage`,
+  `getFrames`, `clearStats`, and the synchronous disc-read + `isDone` polling
+  contract consumed by `Js_DiscImageDeviceStream`.
+
+  docs/STUDY.md is an original analysis of the upstream architecture written
+  for this project.
+
+Enabling the real emulation core
+--------------------------------
+  public/engine/Play.js and public/engine/Play.wasm are NOT distributed here.
+  Build them from upstream source as described in README.md ("Enable the real
+  Play! WebAssembly core"). Once built and copied into public/engine/, this
+  application will load the genuine © Jean-Philip Desjardins emulator binary
+  under its own license terms (BSD-style, above).
+
+Trademarks
+----------
+  PlayStation, PlayStation 2 and their logos are trademarks of Sony Group
+  Corporation. This project is not affiliated with or endorsed by Sony. No
+  game data, BIOS images, or copyrighted assets are distributed with this
+  software.
+
+This app's license
+------------------
+  Original work in this repository (excluding docs describing upstream) is
+  MIT — see LICENSE.
