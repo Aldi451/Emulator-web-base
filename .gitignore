@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.local
+.DS_Store
+play-ref/
+public/engine/Play.js
+public/engine/Play.wasm
+coverage/

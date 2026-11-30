@@ -1,0 +1,12 @@
+{
+  "name": "Emulator Web Base — Play! Web",
+  "short_name": "Emulator Web Base",
+  "description": "Modern web experience for the Play! PlayStation 2 emulator: library, inspector, disassembler, pluggable engine.",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#060a16",
+  "theme_color": "#060a16",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

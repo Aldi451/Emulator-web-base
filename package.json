@@ -1,0 +1,29 @@
+{
+  "name": "emulator-web-base",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Play! Web — Emulator Web Base. A modern, client-side web experience for the Play! PlayStation 2 emulator: game library, ISO9660/ELF inspector, R5900 disassembler, pluggable engine (drop-in Play! WebAssembly core).",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "test": "vitest run"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "jsdom": "^31.0.1",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.0",
+    "vitest": "^3.2.4"
+  }
+}
