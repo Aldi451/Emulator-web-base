@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadSettings } from '../core/settings';
 import { DEFAULT_KEY_MAP, PAD_BUTTONS, PAD_GLYPHS, formatKey, type PadButton } from '../core/ps2';
+import {
+  assignPadsToPorts, computePressedButtons, describeGamepad, diffButtonSets,
+} from '../core/gamepad';
+import { PORT_COUNT, type ControllerSettings } from '../core/settings';
 import { createEngine } from '../engine';
 import type { EmulatorEngine, EngineStatus } from '../engine/types';
 import { formatEngineLog } from '../engine/types';
@@ -9,7 +13,7 @@ import {
 } from '../core/library';
 import {
   IconCamera, IconCopy, IconFullscreen, IconLoad, IconPause, IconPlay, IconRefresh,
-  IconSave, IconTerminal, IconTrash,
+  IconSave, IconTerminal, IconTrash, IconGamepad,
 } from './icons';
 
 export interface BootRequest {
@@ -24,6 +28,7 @@ interface PlayerProps {
 }
 
 const SLOT_COUNT = 4;
+const EMPTY_PAD_SET: ReadonlySet<PadButton> = new Set();
 
 export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -193,27 +198,61 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
     return () => window.removeEventListener('ewb:settings-changed', handler);
   }, [buildKeyMap]);
 
-  const pressButton = useCallback((button: PadButton, isPressed: boolean) => {
+  // Input config — ports + gamepad tuning, reactive via the same settings event.
+  const [gamepadCfg, setGamepadCfg] = useState(() => loadSettings().gamepad);
+  const [controller, setController] = useState<ControllerSettings>(() => loadSettings().controller);
+  useEffect(() => {
+    const handler = () => {
+      const s = loadSettings();
+      setGamepadCfg(s.gamepad);
+      setController(s.controller);
+    };
+    window.addEventListener('ewb:settings-changed', handler);
+    return () => window.removeEventListener('ewb:settings-changed', handler);
+  }, []);
+
+  const activePortCount = controller.ports.filter(
+    (p) => p.enabled && (p.keyboard || p.gamepad !== 'off'),
+  ).length;
+  const activePortMask = controller.ports.map((p) => p.enabled && (p.keyboard || p.gamepad !== 'off'));
+  // Hint the engine which ports have players (demo core draws one ship per port).
+  useEffect(() => {
+    engineRef.current?.setActivePorts?.(activePortMask);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controller]);
+
+  const wasmPortWarnedRef = useRef(false);
+  const pressButton = useCallback((port: number, button: PadButton, isPressed: boolean) => {
     const engine = engineRef.current;
-    setPressed((prev) => {
-      const next = new Set(prev);
-      if (isPressed) next.add(button); else next.delete(button);
-      return next;
-    });
+    if (port === 0) {
+      // The on-screen touch overlay visualizes Player 1 only.
+      setPressed((prev) => {
+        const next = new Set(prev);
+        if (isPressed) next.add(button); else next.delete(button);
+        return next;
+      });
+    }
     if (!engine) return;
     if (engine.kind === 'wasm') {
-      // The upstream core reads real KeyboardEvents on the canvas.
+      // The upstream web core reads real KeyboardEvents on the canvas, and only models pad 1.
+      if (port !== 0) {
+        if (isPressed && !wasmPortWarnedRef.current) {
+          wasmPortWarnedRef.current = true;
+          appendLog('Ports P2+ need the demo core (or future upstream multi-pad exports) — the wasm core is single-pad.', 'warn');
+        }
+        return;
+      }
       const code = keyMap[button];
       const canvas = canvasRef.current;
       if (canvas && code) {
         canvas.dispatchEvent(new KeyboardEvent(isPressed ? 'keydown' : 'keyup', { code, bubbles: true }));
       }
     } else {
-      engine.setButton(button, isPressed);
+      engine.setButton(port, button, isPressed);
     }
-  }, [keyMap]);
+  }, [keyMap, appendLog]);
 
-  // Physical keyboard → pad.
+  // Physical keyboard → every port whose checklist includes the keyboard.
   useEffect(() => {
     const reverse = new Map<string, PadButton>();
     for (const [button, code] of Object.entries(keyMap)) reverse.set(code, button as PadButton);
@@ -221,19 +260,23 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
       const el = target as HTMLElement | null;
       return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
     };
+    const portsWithKeyboard = controller.ports
+      .map((p, i) => (p.enabled && p.keyboard ? i : -1))
+      .filter((i) => i >= 0);
+    if (portsWithKeyboard.length === 0) return;
     const down = (event: KeyboardEvent) => {
       if (isEditable(event.target)) return;
       const button = reverse.get(event.code);
       if (button) {
         event.preventDefault();
-        pressButton(button, true);
+        for (const p of portsWithKeyboard) pressButton(p, button, true);
       }
     };
     const up = (event: KeyboardEvent) => {
       const button = reverse.get(event.code);
       if (button) {
         event.preventDefault();
-        pressButton(button, false);
+        for (const p of portsWithKeyboard) pressButton(p, button, false);
       }
     };
     window.addEventListener('keydown', down);
@@ -242,7 +285,64 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [keyMap, pressButton]);
+  }, [keyMap, pressButton, controller]);
+
+  // Gamepads (wired & wireless) — standard mapping, one pad assignment per port,
+  // polled once per frame and fed through the same pressButton() path as
+  // keyboard/touch. Assignment is resolved per port: specific id wins (P1 first),
+  // 'auto' ports share the remaining connected pads.
+  const [portPads, setPortPads] = useState<(string | null)[]>([null, null, null, null]);
+  const portHeldRef = useRef<ReadonlySet<PadButton>[]>([
+    new Set(), new Set(), new Set(), new Set(),
+  ]);
+  const nonStandardLoggedRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      setPortPads([null, null, null, null]);
+      return;
+    }
+    const tune = { map: gamepadCfg.map, deadzone: gamepadCfg.deadzone, stickAsDpad: gamepadCfg.leftStickAsDpad };
+    let frame = 0;
+    const poll = () => {
+      frame = window.requestAnimationFrame(poll);
+      let pads: (Gamepad | null)[] = [];
+      try {
+        pads = Array.from(navigator.getGamepads());
+      } catch {
+        pads = [];
+      }
+      const resolved = assignPadsToPorts(pads, controller.ports);
+      // Publish device names per port (only when changed → no render storm).
+      const names = resolved.map((pad) => (pad ? describeGamepad(pad.id) : null));
+      setPortPads((prev) =>
+        prev.length === names.length && prev.every((n, i) => n === names[i]) ? prev : names,
+      );
+      for (let p = 0; p < PORT_COUNT; p++) {
+        const pad = resolved[p];
+        if (pad && pad.mapping && pad.mapping !== 'standard' && !nonStandardLoggedRef.current.has(pad.id)) {
+          nonStandardLoggedRef.current.add(pad.id);
+          appendLog(`Gamepad "${describeGamepad(pad.id)}" reports mapping "${pad.mapping}" — only standard-layout pads are supported; button mapping will be approximate.`, 'warn');
+        }
+        const held = pad ? computePressedButtons(pad, tune) : EMPTY_PAD_SET;
+        for (const { button, pressed: isPressed } of diffButtonSets(portHeldRef.current[p], held)) {
+          pressButton(p, button, isPressed);
+        }
+        portHeldRef.current[p] = held;
+      }
+    };
+    frame = window.requestAnimationFrame(poll);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      // Release anything still held so the core never sees a stuck key.
+      for (let p = 0; p < PORT_COUNT; p++) {
+        const leftover = portHeldRef.current[p];
+        portHeldRef.current[p] = new Set();
+        for (const button of leftover) {
+          try { pressButton(p, button, false); } catch { /* engine may already be disposed */ }
+        }
+      }
+    };
+  }, [pressButton, appendLog, gamepadCfg, controller]);
 
   const onPauseResume = useCallback(() => {
     const engine = engineRef.current;
@@ -292,8 +392,19 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
               : 'Boot a game from the Library, or press START in the attract screen of the demo core.'}
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <span className={`chip ${status === 'running' ? 'green' : status === 'error' ? 'red' : 'gold'}`}>{status.toUpperCase()}</span>
+          {activePortCount > 0 && (
+            <span
+              className="chip plain"
+              title={controller.ports
+                .map((p, i) => (p.enabled ? `P${i + 1}: ${[p.keyboard ? 'keyboard' : null, p.gamepad !== 'off' ? (p.gamepad === 'auto' ? `pad auto${portPads[i] ? ` (${portPads[i]})` : ''}` : portPads[i] ?? 'pad (offline)') : null].filter(Boolean).join(' + ')}` : null))
+                .filter(Boolean)
+                .join(' · ')}
+            >
+              <IconGamepad size={11} /> {activePortCount}P CONTROLLER{activePortCount > 1 ? 'S' : ''}
+            </span>
+          )}
           {loadSettings().showFps && <span className="chip plain">{fps} FPS · FRAME {frame}</span>}
         </div>
       </div>
@@ -313,7 +424,7 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
                       <small>{game.serial ?? game.kind.toUpperCase()}</small>
                     </button>
                   ))}
-                  <button onClick={() => { pressButton('START', true); window.setTimeout(() => pressButton('START', false), 120); }}>
+                  <button onClick={() => { pressButton(0, 'START', true); window.setTimeout(() => pressButton(0, 'START', false), 120); }}>
                     <span>Built-in demo — no game needed</span>
                     <small>START</small>
                   </button>
@@ -391,10 +502,10 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
                 <button
                   key={button}
                   className={`pad-btn${pressed.has(button) ? ' pressed' : ''}`}
-                  onPointerDown={(e) => { e.preventDefault(); pressButton(button, true); }}
-                  onPointerUp={() => pressButton(button, false)}
-                  onPointerLeave={() => pressed.has(button) && pressButton(button, false)}
-                  onPointerCancel={() => pressButton(button, false)}
+                  onPointerDown={(e) => { e.preventDefault(); pressButton(0, button, true); }}
+                  onPointerUp={() => pressButton(0, button, false)}
+                  onPointerLeave={() => pressed.has(button) && pressButton(0, button, false)}
+                  onPointerCancel={() => pressButton(0, button, false)}
                   onContextMenu={(e) => e.preventDefault()}
                   aria-label={button}
                 >

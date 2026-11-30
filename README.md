@@ -15,11 +15,11 @@ typed, tested, persistent, and honest about what runs where.
 | Area | What works |
 |---|---|
 | **Library** | Drag & drop `.iso`/`.img`/`.bin`/`.elf` import, automatic parsing of `SYSTEM.CNF` (BOOT2, VMODE, VER), serial + region detection, procedural cover art, persistent storage via IndexedDB, one-click boot |
-| **Player** | 640×448 canvas, fullscreen, screenshot (PNG), pause/reset, **save states** (4 slots, thumbnails, IndexedDB), structured console log with copy/clear, on-screen **touch controller** + physical keyboard (remappable), live FPS/frame stats |
+| **Player** | 640×448 canvas, fullscreen, screenshot (PNG), pause/reset, **save states** (4 slots, thumbnails, IndexedDB), structured console log with copy/clear, on-screen **touch controller**, **1–4 controller ports** with per-port active/inactive checklist (keyboard / gamepad / both per port), shared gamepad remapping + deadzone, co-op in the demo core, live FPS/frame stats |
 | **Inspector** | In-browser **ISO9660 reader** (2048/2336/2352-byte sectors incl. raw dumps), `SYSTEM.CNF` viewer, file tree with search + per-file extraction, **PS2 ELF parser** (header, program headers, sections, symbols), and an **R5900 (Emotion Engine) disassembler** — base MIPS IV + EE MMI + COP0/COP1, with the entry point auto-located |
 | **Engines** | `DemoEngine` — a real, playable software "virtual console" so the app is interactive with zero assets. `WasmPlayEngine` — adapter for the upstream Play! **WebAssembly** build (WebGL2), with a proper LRU disc-sector cache instead of per-read `Blob.slice()` |
 | **Settings** | Renderer select, resolution scale (1–4×), VSync, volume, language, **controller rebinding** with `localStorage` persistence, settings export/import, danger zone |
-| **Tests** | 40 unit tests (vitest) covering the ISO9660/ELF parsers and the disassembler against synthetic fixtures |
+| **Tests** | 79 unit tests (vitest) covering the ISO9660/ELF parsers, the disassembler, the gamepad adapter and port assignment against synthetic fixtures |
 
 Legal note: no BIOS dump is ever needed (the upstream core uses HLE — a high-level emulation BIOS), and no game
 data is distributed or uploaded anywhere; files stay in your browser. Use disc dumps of media you own.
@@ -77,7 +77,20 @@ web-build caveats (no JIT page invalidation, FP rounding mode, no pause/savestat
 ## Keyboard map (defaults, remappable)
 
 Arrows = D-Pad · `Z` ✕ · `X` ◯ · `A` ◻ · `S` △ · `Enter` Start · `Backspace` Select ·
-`1/2/3` L1/L2/L3 · `8/9/0` R1/R2/R3 · `T/G/F/H` left stick · `I/K/J/L` right stick
+`1/2/3` L1/L2/L3 · `8/9/0` R1/R2/R3
+
+## Controllers & ports (1–4 players)
+
+Settings → **Controller — ports & players**. It works like the ports on the back of a console: check which
+ports have a player, and each active port can be driven by the **keyboard**, a **gamepad**, or **both**.
+
+- **Port checklist P1–P4** — tick/untick each port. The header chip shows how many players are active (`2P CONTROLLERS`), and Settings shows the live summary with which ports are armed.
+- **Per-port assignment** — each port independently toggles `Keyboard` and picks its pad: `No pad` · `Pad · Auto (first free)` · a specific connected pad by name.
+- **Auto distribution** — pads on `Auto` are dealt out in port order, skipping pads explicitly bound to another port; lower ports win a contested explicit pad; a missing bound pad shows up as *not connected* with one click back to Auto.
+- **Co-op in the demo core** — each active port gets its own tinted ship (P1 cyan · P2 gold · P3 pink · P4 green, labeled on screen), shared score/lives, `CO-OP nP` HUD. The upstream Play! **wasm core is single-pad** (P1; its keyboard bridge feeds only pad 0) — P2+ input is ignored there and the app says so in the console log.
+- **Shared tuning** — one gamepad mapping (remap any PS2 button by pressing the pad button, `Esc` cancels), left-stick-as-D-pad toggle, 10–90% deadzone, reset to standard layout; keyboard rebind unchanged. All of it is per-device and applies live.
+
+Wireless is not a separate mode: a Bluetooth/USB gamepad shows up through the OS gamepad subsystem (Gamepad API) — pair it with the PC/laptop/Android once and it is instantly available in every port, on Chrome / Edge / Firefox / Safari 16+ and Chrome Android.
 
 ## How this maps to upstream Play!
 

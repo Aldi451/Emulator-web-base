@@ -4,9 +4,10 @@ import {
   type AppSettings, type Language,
 } from '../core/settings';
 import { DEFAULT_KEY_MAP, PAD_BUTTONS, formatKey } from '../core/ps2';
+import { STANDARD_BUTTON_LABELS, defaultIndexFor, describeGamepad } from '../core/gamepad';
 import { clearAllData } from '../core/library';
 import {
-  IconDownload, IconKeyboard, IconMonitor, IconTrash, IconUpload, IconVolume, IconInfo,
+  IconDownload, IconGamepad, IconKeyboard, IconMonitor, IconTrash, IconUpload, IconVolume, IconInfo,
 } from './icons';
 
 interface SettingsProps {
@@ -18,7 +19,43 @@ const REBINDABLE = PAD_BUTTONS;
 export function Settings({ notify }: SettingsProps) {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [listeningFor, setListeningFor] = useState<string | null>(null);
+  const [padListeningFor, setPadListeningFor] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
+
+  const updateGamepad = useCallback((patch: Partial<AppSettings['gamepad']>) => {
+    setSettings((prev) => {
+      const next = { ...prev, gamepad: { ...prev.gamepad, ...patch } };
+      saveSettings(next);
+      return next;
+    });
+  }, []);
+
+  // Live list of connected pads for the device picker (auto-refresh on plug/unplug + Refresh button).
+  const [connectedPads, setConnectedPads] = useState<{ id: string; name: string; mapping: string }[]>([]);
+  const refreshPads = useCallback(() => {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      setConnectedPads([]);
+      return;
+    }
+    try {
+      setConnectedPads(
+        Array.from(navigator.getGamepads())
+          .filter((p): p is Gamepad => !!p && p.connected)
+          .map((p) => ({ id: p.id, name: describeGamepad(p.id), mapping: p.mapping || 'none' })),
+      );
+    } catch {
+      setConnectedPads([]);
+    }
+  }, []);
+  useEffect(() => {
+    refreshPads();
+    window.addEventListener('gamepadconnected', refreshPads);
+    window.addEventListener('gamepaddisconnected', refreshPads);
+    return () => {
+      window.removeEventListener('gamepadconnected', refreshPads);
+      window.removeEventListener('gamepaddisconnected', refreshPads);
+    };
+  }, [refreshPads]);
 
   const update = useCallback((patch: Partial<AppSettings>) => {
     setSettings((prev) => {
@@ -47,6 +84,52 @@ export function Settings({ notify }: SettingsProps) {
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
   }, [listeningFor, notify]);
+
+  // Rebinding: capture the next button on the first connected gamepad.
+  // Escape cancels; a short arm delay prevents the click from binding itself.
+  useEffect(() => {
+    if (!padListeningFor) return;
+    const started = performance.now();
+    let raf = 0;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      if (performance.now() - started < 300) return;
+      const pads = typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function'
+        ? navigator.getGamepads()
+        : [];
+      for (const pad of pads) {
+        if (!pad) continue;
+        for (let i = 0; i < pad.buttons.length; i++) {
+          const btn = pad.buttons[i];
+          if (btn && (btn.pressed || btn.value >= 0.5)) {
+            setSettings((prev) => {
+              const next = {
+                ...prev,
+                gamepad: { ...prev.gamepad, map: { ...prev.gamepad.map, [padListeningFor]: i } },
+              };
+              saveSettings(next);
+              return next;
+            });
+            notify(`Bound ${padListeningFor} → ${STANDARD_BUTTON_LABELS[i] ?? `button ${i}`}`, 'success');
+            setPadListeningFor(null);
+            return;
+          }
+        }
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code === 'Escape') {
+        event.preventDefault();
+        setPadListeningFor(null);
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [padListeningFor, notify]);
 
   const resetKeyMap = useCallback(() => {
     setSettings((prev) => {
@@ -77,7 +160,29 @@ export function Settings({ notify }: SettingsProps) {
     });
   }, [notify]);
 
+  const updatePort = useCallback((index: number, patch: Partial<AppSettings['controller']['ports'][number]>) => {
+    setSettings((prev) => {
+      const ports = prev.controller.ports.map((p, i) => (i === index ? { ...p, ...patch } : p));
+      const next = { ...prev, controller: { ports } };
+      saveSettings(next);
+      return next;
+    });
+  }, []);
+
+  const activePlayerCount = settings.controller.ports.filter(
+    (p) => p.enabled && (p.keyboard || p.gamepad !== 'off'),
+  ).length;
+  const activePortNames = settings.controller.ports
+    .map((p, i) => (p.enabled && (p.keyboard || p.gamepad !== 'off') ? `P${i + 1}` : null))
+    .filter(Boolean)
+    .join(' ');
+
   const keyFor = (button: string) => settings.keyMap[button] ?? DEFAULT_KEY_MAP[button as keyof typeof DEFAULT_KEY_MAP];
+  const padIndexFor = (button: string) => settings.gamepad.map[button] ?? defaultIndexFor(button as Parameters<typeof defaultIndexFor>[0]);
+  const padLabelFor = (button: string) => {
+    const idx = padIndexFor(button);
+    return idx === undefined ? 'unbound' : STANDARD_BUTTON_LABELS[idx] ?? `button ${idx}`;
+  };
 
   return (
     <div className="view" aria-label="Settings">
@@ -141,8 +246,68 @@ export function Settings({ notify }: SettingsProps) {
         </section>
 
         <section className="panel-section" style={{ gridColumn: '1 / -1' }}>
-          <h3><IconKeyboard size={17} /> Controller</h3>
-          <p className="hint">Click a binding, then press the new key. Defaults mirror the upstream Play! web build (Arrows · Z=✕ X=◯ A=◻ S=△ · Enter=Start · Back=Select · TGFH/IJKL sticks).</p>
+          <h3><IconGamepad size={17} /> Controller — ports &amp; players</h3>
+          <p className="hint">Check which ports have a player in front of them — like the ports on the back of a console. Each active port can be driven by the keyboard, a gamepad, or both. Ports are assigned in order P1 → P4; an &ldquo;Auto&rdquo; pad goes to the first free port. Saves apply live — no reload. Android works the same way via the OS gamepad subsystem.</p>
+
+          <div className="port-rows" role="group" aria-label="Active controller ports">
+            {settings.controller.ports.map((port, i) => {
+              const portActive = port.enabled && (port.keyboard || port.gamepad !== 'off');
+              const connectedIds = connectedPads.map((p) => p.id);
+              const storedMissing = port.gamepad !== 'off' && port.gamepad !== 'auto' && !connectedIds.includes(port.gamepad);
+              const status = !port.enabled
+                ? 'inactive'
+                : [
+                    port.keyboard ? 'keyboard' : null,
+                    port.gamepad === 'off' ? null : port.gamepad === 'auto' ? 'pad · auto' : storedMissing ? 'pad · not connected' : 'pad · bound',
+                  ].filter(Boolean).join(' + ') || 'nothing assigned';
+              return (
+                <div className={`port-row${portActive ? ' active' : ''}`} key={i}>
+                  <label className="port-check" title={`Toggle P${i + 1} active or inactive`}>
+                    <input
+                      type="checkbox"
+                      className="toggle"
+                      checked={port.enabled}
+                      onChange={(e) => updatePort(i, { enabled: e.target.checked })}
+                      aria-label={`Player ${i + 1} active`}
+                    />
+                    <span className="port-num">P{i + 1}</span>
+                  </label>
+                  <button
+                    className={`kbd-toggle${port.keyboard ? ' on' : ''}`}
+                    disabled={!port.enabled}
+                    onClick={() => updatePort(i, { keyboard: !port.keyboard })}
+                    aria-pressed={port.keyboard}
+                    title="This port responds to the physical keyboard"
+                  >
+                    <IconKeyboard size={13} /> Keyboard
+                  </button>
+                  <select
+                    className="input port-pad-select"
+                    value={port.gamepad}
+                    disabled={!port.enabled}
+                    onChange={(e) => updatePort(i, { gamepad: e.target.value })}
+                    aria-label={`Gamepad for player ${i + 1}`}
+                    title="Which pad drives this port"
+                  >
+                    <option value="off">No pad</option>
+                    <option value="auto">Pad · Auto (first free)</option>
+                    {connectedPads.map((pad) => (
+                      <option key={pad.id} value={pad.id}>{pad.name}{pad.mapping !== 'standard' ? ' (non-standard)' : ''}</option>
+                    ))}
+                    {storedMissing && <option value={port.gamepad}>Saved pad — not connected</option>}
+                  </select>
+                  <span className={`port-status${portActive ? ' on' : ''}`}>{status}</span>
+                </div>
+              );
+            })}
+          </div>
+          <p className="ports-summary" role="status">
+            Active players: <b>{activePlayerCount}</b>{activePlayerCount > 0 ? ` — ${activePortNames}` : ' — checklist a port and assign at least one input'}
+            {connectedPads.length === 0 && <> · no pads detected — pair a controller, then <button className="linklike" onClick={refreshPads}>Refresh</button></>}
+          </p>
+
+          <h4 className="subhead"><IconKeyboard size={14} /> Keyboard bindings</h4>
+          <p className="hint">Click a binding, then press the new key. Defaults mirror the upstream Play! web build (Arrows · Z=✕ X=◯ A=◻ S=△ · Enter=Start · Backspace=Select). Esc cancels.</p>
           <div className="key-rows">
             {REBINDABLE.map((button) => (
               <div className="key-row" key={button}>
@@ -172,6 +337,34 @@ export function Settings({ notify }: SettingsProps) {
                 e.target.value = '';
               }}
             />
+          </div>
+
+          <h4 className="subhead"><IconGamepad size={14} /> Gamepad tuning</h4>
+          <p className="hint">Shared by every pad-driven port. Face buttons map to ✕◯◻△ by default; remap any button below by pressing it on the pad (Esc cancels).</p>
+          <div className="field">
+            <label htmlFor="gamepad-stick">Left stick acts as D-pad<small>Digital directions with the deadzone below</small></label>
+            <input id="gamepad-stick" type="checkbox" className="toggle" checked={settings.gamepad.leftStickAsDpad} onChange={(e) => updateGamepad({ leftStickAsDpad: e.target.checked })} />
+          </div>
+          <div className="field">
+            <label htmlFor="gamepad-deadzone">Stick deadzone<small>{Math.round(settings.gamepad.deadzone * 100)}% — ignore drift inside this radius</small></label>
+            <input id="gamepad-deadzone" type="range" min={10} max={90} step={5} value={Math.round(settings.gamepad.deadzone * 100)} className="input" onChange={(e) => updateGamepad({ deadzone: Number(e.target.value) / 100 })} />
+          </div>
+          <div className="key-rows">
+            {REBINDABLE.map((button) => (
+              <div className="key-row" key={button}>
+                <span className="btn-name">{button}</span>
+                <button
+                  className={`rebind-btn${padListeningFor === button ? ' listening' : ''}`}
+                  onClick={() => setPadListeningFor(padListeningFor === button ? null : button)}
+                  aria-label={`Remap ${button} on the gamepad`}
+                >
+                  {padListeningFor === button ? 'press pad button…' : padLabelFor(button)}
+                </button>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <button className="btn btn-sm" onClick={() => { updateGamepad({ map: {} }); notify('Gamepad map reset to standard layout.', 'info'); }}>Reset to standard layout</button>
           </div>
         </section>
 

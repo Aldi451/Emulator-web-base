@@ -214,10 +214,17 @@ export class WasmPlayEngine implements EmulatorEngine {
     }
   }
 
-  setButton(_button: PadButton, _pressed: boolean): void {
+  private portWarnedFor = new Set<number>();
+
+  setButton(port: number, _button: PadButton, _pressed: boolean): void {
     // Input flows through the emscripten keyboard callbacks registered on the
     // canvas by the upstream core; nothing to forward here. Touch buttons are
     // synthesized as keyboard events by the UI layer instead.
+    // The upstream web core models a single pad: port 0 only.
+    if (port > 0 && !this.portWarnedFor.has(port)) {
+      this.portWarnedFor.add(port);
+      this.log('warn', `Port ${port + 1} input ignored — the upstream Play! web core is single-pad (P1 only). Higher ports work in the demo core.`);
+    }
     void this.paused;
   }
 

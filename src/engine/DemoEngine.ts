@@ -28,11 +28,16 @@ function mulberry32(seed: number) {
   };
 }
 
+/** Port tint colours (P1 cyan · P2 gold · P3 pink · P4 green). */
+const PORT_COLORS = ['#57c8ff', '#ffd479', '#ff7d9c', '#8dffb0'] as const;
+export const MAX_PORTS = 4;
+
 interface DemoState {
   mode: 'attract' | 'boot' | 'game' | 'gameover';
   frame: number;
   bootPath: string | null;
-  shipX: number;
+  /** Per-port ship position (only active ports fly). */
+  ships: { x: number }[];
   score: number;
   lives: number;
   level: number;
@@ -49,7 +54,12 @@ function initialState(bootPath: string | null): DemoState {
     mode: 'attract',
     frame: 0,
     bootPath,
-    shipX: WIDTH / 2,
+    ships: [
+      { x: WIDTH / 2 },
+      { x: WIDTH / 2 - 90 },
+      { x: WIDTH / 2 + 90 },
+      { x: WIDTH / 2 - 180 },
+    ],
     score: 0,
     lives: 3,
     level: 1,
@@ -88,7 +98,8 @@ export class DemoEngine implements EmulatorEngine {
   private raf = 0;
   private events: EngineEvents = {};
   private status: EngineStatus = 'idle';
-  private pressed = new Set<PadButton>();
+  private pads: Set<PadButton>[] = [new Set(), new Set(), new Set(), new Set()];
+  private activePorts: boolean[] = [true, false, false, false];
   private state: DemoState = initialState(null);
   private rng = mulberry32(0xdec0de);
   private lastTime = 0;
@@ -158,7 +169,7 @@ export class DemoEngine implements EmulatorEngine {
   private resetInternal(bootPath: string | null) {
     this.state = initialState(bootPath);
     this.rng = mulberry32(0xdec0de);
-    this.pressed.clear();
+    this.pads = [new Set(), new Set(), new Set(), new Set()];
   }
 
   async bootElf(name: string, data: Uint8Array): Promise<void> {
@@ -206,8 +217,23 @@ export class DemoEngine implements EmulatorEngine {
     return this.canvas ? this.canvas.toDataURL('image/png') : null;
   }
 
-  setButton(button: PadButton, pressed: boolean): void {
-    if (pressed) this.pressed.add(button); else this.pressed.delete(button);
+  setActivePorts(enabled: boolean[]): void {
+    const next = Array.from({ length: MAX_PORTS }, (_, i) => !!enabled[i]);
+    for (let i = 0; i < MAX_PORTS; i++) {
+      if (this.activePorts[i] && !next[i]) this.pads[i].clear(); // avoid a stuck key from a removed player
+    }
+    this.activePorts = next;
+  }
+
+  private activePortIndices(): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < MAX_PORTS; i++) if (this.activePorts[i]) out.push(i);
+    return out;
+  }
+
+  setButton(port: number, button: PadButton, pressed: boolean): void {
+    const p = Math.min(MAX_PORTS - 1, Math.max(0, Math.floor(port) || 0));
+    if (pressed) this.pads[p].add(button); else this.pads[p].delete(button);
     const s = this.state;
     if (pressed && button === 'START' && s.mode === 'attract') {
       this.log('info', 'START pressed — booting virtual game.');
@@ -240,7 +266,19 @@ export class DemoEngine implements EmulatorEngine {
   async loadState(serialized: string): Promise<void> {
     const payload = JSON.parse(serialized) as SavePayload;
     if (payload?.version !== 1 || !payload.state) throw new Error('Unrecognised save state format.');
-    this.state = payload.state;
+    // Migrate pre-co-op saves (single shipX) to the per-port ships array.
+    const legacy = payload.state as DemoState & { shipX?: number };
+    if (typeof legacy.shipX === 'number') {
+      const legacyX = legacy.shipX;
+      legacy.ships = [0, 1, 2, 3].map((i) => ({
+        x: Math.min(WIDTH - 28, Math.max(28, legacyX + (i - 1.5) * 70)),
+      }));
+      delete legacy.shipX;
+    }
+    this.state = legacy;
+    if (!Array.isArray(this.state.ships) || this.state.ships.length !== MAX_PORTS) {
+      this.state.ships = initialState(null).ships;
+    }
     this.rng = mulberry32(payload.state.rngState || 0xdec0de);
     if (this.status === 'idle') this.setStatus('running');
     this.log('info', `State restored @ frame ${this.state.frame}.`);
@@ -279,16 +317,25 @@ export class DemoEngine implements EmulatorEngine {
 
     if (s.mode !== 'game' && s.mode !== 'gameover') return;
 
-    // Ship movement.
+    // Ship movement + fire, per active port.
     const speed = 330 * dt;
-    if (this.pressed.has('LEFT')) s.shipX = Math.max(28, s.shipX - speed);
-    if (this.pressed.has('RIGHT')) s.shipX = Math.min(WIDTH - 28, s.shipX + speed);
+    const ports = this.activePortIndices();
+    if (ports.length === 0) ports.push(0); // engine stays playable if UI reports nobody
+    for (const p of ports) {
+      const pad = this.pads[p];
+      const ship = s.ships[p];
+      if (pad.has('LEFT')) ship.x = Math.max(28, ship.x - speed);
+      if (pad.has('RIGHT')) ship.x = Math.min(WIDTH - 28, ship.x + speed);
+    }
 
     // Bullets.
     for (const b of s.bullets) b.y -= 430 * dt;
     s.bullets = s.bullets.filter((b) => b.y > -8);
-    if (this.pressed.has('CROSS') && s.frame % 9 === 0 && s.bullets.length < 6) {
-      s.bullets.push({ x: s.shipX, y: HEIGHT - 64 });
+    const bulletCap = 6 + 2 * (ports.length - 1);
+    for (const p of ports) {
+      if (this.pads[p].has('CROSS') && s.frame % 9 === 0 && s.bullets.length < bulletCap) {
+        s.bullets.push({ x: s.ships[p].x, y: HEIGHT - 64 });
+      }
     }
 
     // Spawn enemies.
@@ -310,9 +357,17 @@ export class DemoEngine implements EmulatorEngine {
     }
     s.bullets = s.bullets.filter((b) => b.y > -50);
 
-    // Enemy ↔ ship / leaks.
+    // Enemy ↔ ship / leaks (checked against every active ship).
     for (const e of s.enemies) {
-      const hitsShip = Math.abs(e.x - s.shipX) < 24 && Math.abs(e.y - (HEIGHT - 40)) < 22;
+      let hitsShip = false;
+      if (e.y > HEIGHT * 0.55) { // only near-miss zone matters
+        for (const p of ports) {
+          if (Math.abs(e.x - s.ships[p].x) < 24 && Math.abs(e.y - (HEIGHT - 40)) < 22) {
+            hitsShip = true;
+            break;
+          }
+        }
+      }
       if (hitsShip || e.y > HEIGHT + 30) {
         e.y = HEIGHT + 100;
         if (hitsShip) {
@@ -402,6 +457,12 @@ export class DemoEngine implements EmulatorEngine {
     ctx.font = '600 12px ui-monospace, monospace';
     ctx.fillText('P L A Y S T A T I O N  2  ·  W E B', WIDTH / 2, 258);
 
+    const players = this.activePortIndices().length || 1;
+    if (players > 1) {
+      ctx.fillStyle = '#8dffb0';
+      ctx.font = '700 12px ui-monospace, monospace';
+      ctx.fillText(`C O - O P   ${players}   P L A Y E R S`, WIDTH / 2, 336);
+    }
     if (Math.floor(s.frame / 40) % 2 === 0) {
       ctx.fillStyle = '#7fd7ff';
       ctx.font = '700 15px ui-monospace, monospace';
@@ -440,6 +501,11 @@ export class DemoEngine implements EmulatorEngine {
     ctx.fillStyle = '#ffd479';
     ctx.textAlign = 'right';
     ctx.fillText(`LEVEL ${s.level}`, WIDTH - 18, 26);
+    if (this.activePortIndices().length > 1) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#8dffb0';
+      ctx.fillText(`CO-OP ${this.activePortIndices().length}P`, WIDTH / 2, 26);
+    }
     ctx.textAlign = 'left';
     for (let i = 0; i < s.lives; i++) {
       ctx.fillStyle = '#ff7d9c';
@@ -468,32 +534,44 @@ export class DemoEngine implements EmulatorEngine {
     ctx.fillStyle = '#8dffb0';
     for (const b of s.bullets) ctx.fillRect(b.x - 2, b.y - 8, 4, 12);
 
-    // Ship.
-    ctx.save();
-    ctx.translate(s.shipX, HEIGHT - 44);
-    ctx.fillStyle = '#57c8ff';
-    ctx.shadowColor = '#2f9dff';
-    ctx.shadowBlur = 16;
-    ctx.beginPath();
-    ctx.moveTo(0, -22);
-    ctx.lineTo(-17, 14);
-    ctx.lineTo(-7, 8);
-    ctx.lineTo(0, 13);
-    ctx.lineTo(7, 8);
-    ctx.lineTo(17, 14);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-    ctx.shadowBlur = 0;
+    // Ships — one per active port, tinted by port colour.
+    const ports = this.activePortIndices();
+    const shown = ports.length > 0 ? ports : [0];
+    for (const p of shown) {
+      const color = PORT_COLORS[p];
+      ctx.save();
+      ctx.translate(s.ships[p].x, HEIGHT - 44);
+      ctx.fillStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      ctx.moveTo(0, -22);
+      ctx.lineTo(-17, 14);
+      ctx.lineTo(-7, 8);
+      ctx.lineTo(0, 13);
+      ctx.lineTo(7, 8);
+      ctx.lineTo(17, 14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      ctx.shadowBlur = 0;
 
-    // Exhaust flame.
-    ctx.fillStyle = `rgba(255,${160 + Math.floor(Math.sin(s.frame / 2) * 60)},60,0.9)`;
-    ctx.beginPath();
-    ctx.moveTo(s.shipX - 5, HEIGHT - 28);
-    ctx.lineTo(s.shipX + 5, HEIGHT - 28);
-    ctx.lineTo(s.shipX, HEIGHT - 12 - (s.frame % 3) * 4);
-    ctx.closePath();
-    ctx.fill();
+      // Port label under the ship.
+      ctx.fillStyle = color;
+      ctx.font = '700 10px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`P${p + 1}`, s.ships[p].x, HEIGHT - 6);
+      ctx.textAlign = 'left';
+
+      // Exhaust flame.
+      ctx.fillStyle = `rgba(255,${160 + Math.floor(Math.sin(s.frame / 2 + p) * 60)},60,0.9)`;
+      ctx.beginPath();
+      ctx.moveTo(s.ships[p].x - 5, HEIGHT - 28);
+      ctx.lineTo(s.ships[p].x + 5, HEIGHT - 28);
+      ctx.lineTo(s.ships[p].x, HEIGHT - 12 - (s.frame % 3) * 4);
+      ctx.closePath();
+      ctx.fill();
+    }
 
     if (s.mode === 'gameover') {
       ctx.fillStyle = 'rgba(3,7,18,0.72)';
