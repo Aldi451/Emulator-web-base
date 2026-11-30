@@ -15,7 +15,7 @@ typed, tested, persistent, and honest about what runs where.
 | Area | What works |
 |---|---|
 | **Library** | Drag & drop `.iso`/`.img`/`.bin`/`.elf` import, automatic parsing of `SYSTEM.CNF` (BOOT2, VMODE, VER), serial + region detection, procedural cover art, persistent storage via IndexedDB, one-click boot |
-| **Player** | 640×448 canvas, fullscreen, screenshot (PNG), pause/reset, **save states** (4 slots, thumbnails, IndexedDB), structured console log with copy/clear, on-screen **touch controller** + physical keyboard (remappable) + **gamepads** (wired & wireless, standard layout, auto-detected, remappable in Settings), live FPS/frame stats |
+| **Player** | 640×448 canvas, fullscreen, screenshot (PNG), pause/reset, **save states** (4 slots, thumbnails, IndexedDB), structured console log with copy/clear, on-screen **touch controller** + physical keyboard (remappable, switchable) + **gamepads** (wired & wireless — standard layout, auto-detect or pick a device, remappable), live FPS/frame stats |
 | **Inspector** | In-browser **ISO9660 reader** (2048/2336/2352-byte sectors incl. raw dumps), `SYSTEM.CNF` viewer, file tree with search + per-file extraction, **PS2 ELF parser** (header, program headers, sections, symbols), and an **R5900 (Emotion Engine) disassembler** — base MIPS IV + EE MMI + COP0/COP1, with the entry point auto-located |
 | **Engines** | `DemoEngine` — a real, playable software "virtual console" so the app is interactive with zero assets. `WasmPlayEngine` — adapter for the upstream Play! **WebAssembly** build (WebGL2), with a proper LRU disc-sector cache instead of per-read `Blob.slice()` |
 | **Settings** | Renderer select, resolution scale (1–4×), VSync, volume, language, **controller rebinding** with `localStorage` persistence, settings export/import, danger zone |
@@ -79,12 +79,24 @@ web-build caveats (no JIT page invalidation, FP rounding mode, no pause/savestat
 Arrows = D-Pad · `Z` ✕ · `X` ◯ · `A` ◻ · `S` △ · `Enter` Start · `Backspace` Select ·
 `1/2/3` L1/L2/L3 · `8/9/0` R1/R2/R3
 
-## Gamepad support (wired & wireless)
+## Controllers (keyboard · gamepad · wireless)
 
-Plug in — or pair over Bluetooth — any **standard-mapping** gamepad (XInput layouts, Xbox controllers,
-DualShock 4, DualSense, most modern Bluetooth pads). The Gamepad API does not distinguish wired from wireless:
-once the OS pairs it, the **Player** tab picks it up automatically (no configuration), shows a
-`pad name` badge in the header, and routes its input through the same path as the keyboard.
+Keyboard and gamepad work at the same time out of the box, and can be switched independently in
+**Settings → Controller**. "Wireless" is not a separate mode: a Bluetooth/USB gamepad shows up through the
+same OS gamepad subsystem (Gamepad API) — once paired with the PC/laptop/Android, it just works.
+
+- **Choose your input**: toggle *Enable keyboard* / *Enable gamepad* independently (e.g. pad-only for kids).
+- **Pick your pad**: *Gamepad device* lists every connected pad (auto-refresh on plug/unplug) with its mapping
+  status — choose **Auto** (first connected pad, recommended) or a specific pad. If the chosen pad is missing
+  (e.g. its id differs on Android), the player falls back to the first connected pad automatically.
+- **Rebind everything**: keyboard bindings and pad bindings are fully independent — click a binding, then press
+  the new key / pad button (Esc cancels). Changes apply live, no reload.
+- **Tuning**: left-stick-as-D-pad toggle + 10–90% stick deadzone; reset buttons restore defaults per device.
+
+Supported: any **standard-mapping** pad (XInput / Xbox / DualShock 4 / DualSense / most Bluetooth pads) on
+Chrome / Edge / Firefox / Safari 16+ and Chrome Android. The Gamepad API does not distinguish wired from wireless.
+Non-standard mappings are detected and flagged in the console log; Home/Guide and touchpad clicks have no PS2
+equivalent and are ignored.
 
 | Pad input | PS2 |
 |---|---|
@@ -98,10 +110,6 @@ once the OS pairs it, the **Player** tab picks it up automatically (no configura
 The right stick is intentionally unused — the engine interface has no analog path yet. Non-standard mappings
 (`mapping: ""`) are detected and flagged in the console log; Home/Guide and touchpad clicks have no PS2 equivalent and are ignored.
 
-**Where the settings live:** Settings → **Gamepad (wired & wireless)** — toggle gamepad input, toggle left-stick-as-D-pad,
-adjust the stick deadzone (10–90%), and **remap every PS2 button by pressing the physical pad button**
-(click the binding, then press the gamepad button; `Esc` cancels). Changes apply live — no reload, no remount.
-The binding is stored in localStorage alongside the keyboard map and is included in settings export/import.
 
 ## How this maps to upstream Play!
 

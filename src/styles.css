@@ -430,3 +430,31 @@ input[type='checkbox'].toggle { accent-color: var(--accent-2); width: 17px; heig
   .nav-item { padding: 10px 14px; }
   .sidebar-foot { display: none; }
 }
+
+/* ============ Controller panel (Settings) ============ */
+.subhead {
+  display: flex; align-items: center; gap: 6px;
+  margin: 16px 0 6px;
+  font: 700 11px var(--mono); letter-spacing: 0.14em; color: var(--accent); text-transform: uppercase;
+}
+.device-list { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 8px; }
+.device-row {
+  display: flex; align-items: center; gap: 10px; text-align: left;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;
+  background: transparent; color: var(--text); cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.device-row:hover:not(:disabled) { border-color: var(--line-strong); background: var(--accent-soft); }
+.device-row.selected { border-color: var(--accent); background: var(--accent-soft); }
+.device-row:disabled { opacity: 0.45; cursor: default; }
+.device-row.missing { border-style: dashed; }
+.radio-dot {
+  width: 13px; height: 13px; border-radius: 50%;
+  border: 1px solid var(--muted-2); flex: 0 0 auto; position: relative;
+}
+.device-row.selected .radio-dot { border-color: var(--accent); }
+.device-row.selected .radio-dot::after {
+  content: ''; position: absolute; inset: 2px; border-radius: 50%; background: var(--accent);
+}
+.device-name { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; min-width: 0; }
+.device-name small { color: var(--muted-2); font-size: 10px; letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

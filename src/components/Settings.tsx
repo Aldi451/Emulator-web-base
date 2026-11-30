@@ -4,7 +4,7 @@ import {
   type AppSettings, type Language,
 } from '../core/settings';
 import { DEFAULT_KEY_MAP, PAD_BUTTONS, formatKey } from '../core/ps2';
-import { STANDARD_BUTTON_LABELS, defaultIndexFor } from '../core/gamepad';
+import { STANDARD_BUTTON_LABELS, defaultIndexFor, describeGamepad } from '../core/gamepad';
 import { clearAllData } from '../core/library';
 import {
   IconDownload, IconGamepad, IconKeyboard, IconMonitor, IconTrash, IconUpload, IconVolume, IconInfo,
@@ -29,6 +29,36 @@ export function Settings({ notify }: SettingsProps) {
       return next;
     });
   }, []);
+
+  // Live list of connected pads for the device picker (auto-refresh on plug/unplug + Refresh button).
+  const [connectedPads, setConnectedPads] = useState<{ id: string; name: string; mapping: string }[]>([]);
+  const refreshPads = useCallback(() => {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      setConnectedPads([]);
+      return;
+    }
+    try {
+      setConnectedPads(
+        Array.from(navigator.getGamepads())
+          .filter((p): p is Gamepad => !!p && p.connected)
+          .map((p) => ({ id: p.id, name: describeGamepad(p.id), mapping: p.mapping || 'none' })),
+      );
+    } catch {
+      setConnectedPads([]);
+    }
+  }, []);
+  useEffect(() => {
+    refreshPads();
+    window.addEventListener('gamepadconnected', refreshPads);
+    window.addEventListener('gamepaddisconnected', refreshPads);
+    return () => {
+      window.removeEventListener('gamepadconnected', refreshPads);
+      window.removeEventListener('gamepaddisconnected', refreshPads);
+    };
+  }, [refreshPads]);
+  const storedPadMissing =
+    settings.gamepad.deviceId !== 'auto' &&
+    !connectedPads.some((p) => p.id === settings.gamepad.deviceId);
 
   const update = useCallback((patch: Partial<AppSettings>) => {
     setSettings((prev) => {
@@ -202,8 +232,19 @@ export function Settings({ notify }: SettingsProps) {
         </section>
 
         <section className="panel-section" style={{ gridColumn: '1 / -1' }}>
-          <h3><IconKeyboard size={17} /> Controller</h3>
-          <p className="hint">Click a binding, then press the new key. Defaults mirror the upstream Play! web build (Arrows · Z=✕ X=◯ A=◻ S=△ · Enter=Start · Back=Select · TGFH/IJKL sticks).</p>
+          <h3><IconGamepad size={17} /> Controller</h3>
+          <p className="hint">Keyboard and gamepad (wired or wireless) both work out of the box and can be switched off independently below. Rebinding is per device and applies live — no reload. Android (Chrome / Edge / WebView) is supported the same way via the OS gamepad subsystem.</p>
+          <div className="field">
+            <label htmlFor="keyboard-enabled">Enable keyboard</label>
+            <input id="keyboard-enabled" type="checkbox" className="toggle" checked={settings.keyboardEnabled} onChange={(e) => update({ keyboardEnabled: e.target.checked })} />
+          </div>
+          <div className="field">
+            <label htmlFor="gamepad-enabled">Enable gamepad (wired &amp; wireless)</label>
+            <input id="gamepad-enabled" type="checkbox" className="toggle" checked={settings.gamepad.enabled} onChange={(e) => updateGamepad({ enabled: e.target.checked })} />
+          </div>
+
+          <h4 className="subhead"><IconKeyboard size={14} /> Keyboard bindings</h4>
+          <p className="hint">Click a binding, then press the new key. Defaults mirror the upstream Play! web build (Arrows · Z=✕ X=◯ A=◻ S=△ · Enter=Start · Backspace=Select). Esc cancels.</p>
           <div className="key-rows">
             {REBINDABLE.map((button) => (
               <div className="key-row" key={button}>
@@ -234,15 +275,52 @@ export function Settings({ notify }: SettingsProps) {
               }}
             />
           </div>
-        </section>
 
-        <section className="panel-section" style={{ gridColumn: '1 / -1' }}>
-          <h3><IconGamepad size={17} /> Gamepad (wired &amp; wireless)</h3>
-          <p className="hint">Standard-mapping controllers (XInput / Xbox / DualShock 4 / DualSense / most Bluetooth pads) are auto-detected — pair with the OS, no driver needed. Face buttons map to ✕◯◻△ by default; remap any button below. Changes apply live, no reload.</p>
-          <div className="field">
-            <label htmlFor="gamepad-enabled">Enable gamepad input</label>
-            <input id="gamepad-enabled" type="checkbox" className="toggle" checked={settings.gamepad.enabled} onChange={(e) => updateGamepad({ enabled: e.target.checked })} />
+          <h4 className="subhead"><IconGamepad size={14} /> Gamepad device</h4>
+          <p className="hint">Standard-mapping controllers (XInput / Xbox / DualShock 4 / DualSense / most Bluetooth pads — wired or wireless) are detected by the browser via the OS. Pick which pad to play with, or leave on Auto. The player auto-falls back to the first connected pad if the chosen one is missing (e.g. different device id on Android).</p>
+          <div className="device-list" role="radiogroup" aria-label="Preferred gamepad">
+            <button
+              role="radio"
+              aria-checked={settings.gamepad.deviceId === 'auto'}
+              className={`device-row${settings.gamepad.deviceId === 'auto' ? ' selected' : ''}`}
+              disabled={!settings.gamepad.enabled}
+              onClick={() => updateGamepad({ deviceId: 'auto' })}
+            >
+              <span className="radio-dot" aria-hidden="true" />
+              <span className="device-name">Auto<small>First connected pad wins — recommended</small></span>
+            </button>
+            {connectedPads.map((pad) => (
+              <button
+                key={pad.id}
+                role="radio"
+                aria-checked={settings.gamepad.deviceId === pad.id}
+                className={`device-row${settings.gamepad.deviceId === pad.id ? ' selected' : ''}`}
+                disabled={!settings.gamepad.enabled}
+                onClick={() => updateGamepad({ deviceId: pad.id })}
+                title={pad.id}
+              >
+                <span className="radio-dot" aria-hidden="true" />
+                <span className="device-name">{pad.name}
+                  <small>{pad.mapping === 'standard' ? 'standard mapping' : pad.mapping === 'none' ? 'no mapping — approximate' : `mapping: ${pad.mapping}`}</small>
+                </span>
+              </button>
+            ))}
+            {storedPadMissing && (
+              <button className="device-row missing" disabled={!settings.gamepad.enabled} onClick={() => updateGamepad({ deviceId: 'auto' })} title={settings.gamepad.deviceId}>
+                <span className="radio-dot" aria-hidden="true" />
+                <span className="device-name">Saved pad not connected
+                  <small>{settings.gamepad.deviceId.slice(0, 60)} — click to clear to Auto</small>
+                </span>
+              </button>
+            )}
+            {connectedPads.length === 0 && (
+              <p className="hint" style={{ margin: '4px 0 0' }}>No pad detected. Pair your controller (Bluetooth) or plug it in, then press Refresh.</p>
+            )}
           </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            <button className="btn btn-sm" onClick={refreshPads}>Refresh pads</button>
+          </div>
+
           <div className="field">
             <label htmlFor="gamepad-stick">Left stick acts as D-pad<small>Digital directions with the deadzone below</small></label>
             <input id="gamepad-stick" type="checkbox" className="toggle" checked={settings.gamepad.leftStickAsDpad} disabled={!settings.gamepad.enabled} onChange={(e) => updateGamepad({ leftStickAsDpad: e.target.checked })} />

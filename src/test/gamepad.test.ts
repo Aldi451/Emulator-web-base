@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computePressedButtons, describeGamepad, diffButtonSets, firstActiveGamepad,
-  buildEffectiveIndexMap, defaultIndexFor,
+  buildEffectiveIndexMap, defaultIndexFor, pickPreferredPad,
   GAMEPAD_BUTTON_MAP, STANDARD_BUTTON_LABELS, type GamepadLike,
 } from '../core/gamepad';
 import type { PadButton } from '../core/ps2';
@@ -171,5 +171,31 @@ describe('computePressedButtons with options', () => {
     GAMEPAD_BUTTON_MAP.forEach((button, index) => {
       expect(STANDARD_BUTTON_LABELS[index], `index ${index} (${button ?? 'ignored'})`).toBeTruthy();
     });
+  });
+});
+
+describe('pickPreferredPad', () => {
+  const a = mockPad({ id: 'pad-a' });
+  const b = mockPad({ id: 'pad-b' });
+
+  it("'auto' picks the first connected pad", () => {
+    expect(pickPreferredPad([null, a, b], 'auto')?.id).toBe('pad-a');
+  });
+
+  it('prefers the explicitly stored device id when it is connected', () => {
+    expect(pickPreferredPad([a, b], 'pad-b')?.id).toBe('pad-b');
+  });
+
+  it('falls back to the first connected pad when the stored one is missing (e.g. Android id swap)', () => {
+    expect(pickPreferredPad([a, b], 'pad-gone')?.id).toBe('pad-a');
+  });
+
+  it('skips disconnected pads when applying the stored preference', () => {
+    const gone = mockPad({ id: 'pad-x', connected: false });
+    expect(pickPreferredPad([gone, a], 'pad-x')?.id).toBe('pad-a');
+  });
+
+  it('returns null when nothing is connected', () => {
+    expect(pickPreferredPad([null, mockPad({ connected: false })], 'auto')).toBeNull();
   });
 });

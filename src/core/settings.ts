@@ -15,6 +15,8 @@ export interface GamepadSettings {
   deadzone: number;
   /** PS2 button name → standard gamepad button index override. */
   map: Record<string, number>;
+  /** 'auto' = first connected pad; otherwise the exact Gamepad.id to prefer. */
+  deviceId: string;
 }
 
 export interface AppSettings {
@@ -29,6 +31,8 @@ export interface AppSettings {
   keyMap: Record<string, string>;
   /** Gamepad (standard layout) behaviour. */
   gamepad: GamepadSettings;
+  /** Master switch for physical keyboard input. */
+  keyboardEnabled: boolean;
 }
 
 const STORAGE_KEY = 'ewb.settings.v1';
@@ -38,6 +42,7 @@ export const DEFAULT_GAMEPAD_SETTINGS: GamepadSettings = {
   leftStickAsDpad: true,
   deadzone: 0.45,
   map: {},
+  deviceId: 'auto',
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -50,6 +55,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showFps: true,
   keyMap: {},
   gamepad: { ...DEFAULT_GAMEPAD_SETTINGS, map: {} },
+  keyboardEnabled: true,
 };
 
 function clampDeadzone(value: unknown): number {
@@ -75,6 +81,7 @@ function mergeGamepad(stored: Partial<AppSettings> | undefined): GamepadSettings
     leftStickAsDpad: typeof gp.leftStickAsDpad === 'boolean' ? gp.leftStickAsDpad : DEFAULT_GAMEPAD_SETTINGS.leftStickAsDpad,
     deadzone: clampDeadzone(gp.deadzone ?? DEFAULT_GAMEPAD_SETTINGS.deadzone),
     map: sanitizeGamepadMap(gp.map),
+    deviceId: typeof gp.deviceId === 'string' && gp.deviceId.length > 0 ? gp.deviceId.slice(0, 128) : 'auto',
   };
 }
 
@@ -88,6 +95,7 @@ export function loadSettings(): AppSettings {
       ...parsed,
       keyMap: { ...(parsed.keyMap ?? {}) },
       gamepad: mergeGamepad(parsed),
+      keyboardEnabled: typeof parsed.keyboardEnabled === 'boolean' ? parsed.keyboardEnabled : true,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -120,6 +128,7 @@ export function importSettingsJson(json: string): AppSettings | null {
       ...stored,
       keyMap: { ...(stored.keyMap ?? {}) },
       gamepad: mergeGamepad(stored),
+      keyboardEnabled: typeof stored.keyboardEnabled === 'boolean' ? stored.keyboardEnabled : true,
     };
   } catch {
     return null;

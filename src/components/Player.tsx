@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadSettings } from '../core/settings';
 import { DEFAULT_KEY_MAP, PAD_BUTTONS, PAD_GLYPHS, formatKey, type PadButton } from '../core/ps2';
 import {
-  computePressedButtons, describeGamepad, diffButtonSets, firstActiveGamepad,
+  computePressedButtons, describeGamepad, diffButtonSets, pickPreferredPad,
 } from '../core/gamepad';
 import { createEngine } from '../engine';
 import type { EmulatorEngine, EngineStatus } from '../engine/types';
@@ -197,10 +197,15 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
     return () => window.removeEventListener('ewb:settings-changed', handler);
   }, [buildKeyMap]);
 
-  // Gamepad config — reactive via the same settings event.
+  // Input source config — reactive via the same settings event.
   const [gamepadCfg, setGamepadCfg] = useState(() => loadSettings().gamepad);
+  const [keyboardEnabled, setKeyboardEnabled] = useState(() => loadSettings().keyboardEnabled);
   useEffect(() => {
-    const handler = () => setGamepadCfg(loadSettings().gamepad);
+    const handler = () => {
+      const s = loadSettings();
+      setGamepadCfg(s.gamepad);
+      setKeyboardEnabled(s.keyboardEnabled);
+    };
     window.addEventListener('ewb:settings-changed', handler);
     return () => window.removeEventListener('ewb:settings-changed', handler);
   }, []);
@@ -225,8 +230,9 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
     }
   }, [keyMap]);
 
-  // Physical keyboard → pad.
+  // Physical keyboard → pad (switchable against gamepad in Settings).
   useEffect(() => {
+    if (!keyboardEnabled) return;
     const reverse = new Map<string, PadButton>();
     for (const [button, code] of Object.entries(keyMap)) reverse.set(code, button as PadButton);
     const isEditable = (target: EventTarget | null) => {
@@ -254,7 +260,7 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [keyMap, pressButton]);
+  }, [keyMap, pressButton, keyboardEnabled]);
 
   // Gamepad (wired & wireless) — standard mapping, polled once per frame and
   // fed through the same pressButton() path as keyboard/touch. Wireless vs
@@ -272,7 +278,7 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
       frame = window.requestAnimationFrame(poll);
       let active: Gamepad | null = null;
       try {
-        active = firstActiveGamepad<Gamepad>(navigator.getGamepads());
+        active = pickPreferredPad<Gamepad>(navigator.getGamepads(), gamepadCfg.deviceId);
       } catch {
         active = null;
       }
@@ -357,7 +363,7 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <span className={`chip ${status === 'running' ? 'green' : status === 'error' ? 'red' : 'gold'}`}>{status.toUpperCase()}</span>
           {gamepadName && (
-            <span className="chip plain" title="Standard-layout gamepad — face buttons map to ✕◯◻△, D-pad and left stick map to the D-pad">
+            <span className="chip plain" title={gamepadCfg.deviceId === 'auto' ? `Gamepad (auto-detect) — ${gamepadName}` : `Preferred pad — ${gamepadName}`}>
               <IconGamepad size={11} /> {gamepadName}
             </span>
           )}

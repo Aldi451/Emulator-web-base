@@ -161,3 +161,18 @@ export function diffButtonSets(prev: ReadonlySet<PadButton>, next: ReadonlySet<P
   for (const button of prev) if (!next.has(button)) out.push({ button, pressed: false });
   return out;
 }
+
+/**
+ * Pick the preferred pad from the polling list.
+ * - deviceId 'auto' (or unknown) → first connected pad
+ * - a specific Gamepad.id → that pad if connected; otherwise fall back to the first connected pad
+ */
+export function pickPreferredPad<T extends GamepadLike>(pads: ArrayLike<T | null>, deviceId: string): T | null {
+  if (deviceId && deviceId !== 'auto') {
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i];
+      if (gp && gp.connected && gp.id === deviceId) return gp;
+    }
+  }
+  return firstActiveGamepad(pads);
+}
