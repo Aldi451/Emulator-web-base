@@ -45,22 +45,25 @@ Regenerate it with `npm run make:sample`. It is synthetic test data, not a real 
 
 ## Enable the real Play! WebAssembly core
 
-The wasm core is built from upstream source (not committed to this repo):
+**Easiest — one click on Windows:** double-click **`setup-engine.bat`**. It installs what's missing (emsdk 4.0.1, cmake/ninja via winget), clones `jpd002/Play-` into `external/`, builds the `wasm-ninja-release` preset and copies `Play.js` + `Play.wasm` into `public/engine/`. ~10–30 minutes, needs internet; no BIOS dump required.
+
+Manual steps (what the script automates — works on Linux/macOS too):
 
 ```bash
-git clone --recurse-submodules https://github.com/jpd002/Play-.git
-cd Play-
-mkdir build && cd build
-emcmake cmake .. -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF -DBUILD_PLAY=ON -DBUILD_PSFPLAYER=ON -DUSE_QT=OFF
-cmake --build . --config Release
+git clone https://github.com/emscripten-core/emsdk.git ~/emsdk && ~/emsdk/emsdk.sh install 4.0.1 && ~/emsdk/emsdk.sh activate 4.0.1
+source ~/emsdk/emsdk_env.sh
+git clone --recurse-submodules --depth 1 https://github.com/jpd002/Play-.git external/Play-
+cd external/Play-
+emcmake cmake --preset wasm-ninja
+cmake --build --preset wasm-ninja-release
 # then copy the artifacts into this repo:
-#   build/Source/ui_js/Play.js   → public/engine/Play.js
-#   build/Source/ui_js/Play.wasm → public/engine/Play.wasm
+cp build_cmake/build/wasm-ninja/Source/ui_js/Release/Play.js   ../../public/engine/
+cp build_cmake/build/wasm-ninja/Source/ui_js/Release/Play.wasm ../../public/engine/
 ```
 
-Requirements on the machine: [emscripten](https://emscripten.org/), cmake, and a WebGL2-capable browser at runtime.
+Requirements: [emscripten](https://emscripten.org/) (emsdk 4.0.1, the version upstream CI uses), cmake + ninja, git with submodules, and a WebGL2-capable browser at runtime.
 On next reload the app detects `public/engine/Play.js`, flips the sidebar badge to **ENGINE ONLINE — Play! WebAssembly core**,
-and discs boot through the real emulator. See `public/engine/README.md` and `NOTICE` for details and the upstream
+and discs/ELFs boot through the real emulator. See `public/engine/README.md` and `NOTICE` for details and the upstream
 web-build caveats (no JIT page invalidation, FP rounding mode, no pause/savestate exports).
 
 ## Project layout
