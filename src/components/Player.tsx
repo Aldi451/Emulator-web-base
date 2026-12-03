@@ -140,9 +140,9 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
     if (engine.kind === 'demo') {
       // Honest guard: the demo core cannot execute PS2 software. Fake-booting
       // would be indistinguishable from a working game and confuse everyone.
-      const msg = `"${game.fileName}" needs the Play! WebAssembly core (public/engine/Play.js + Play.wasm), which is not installed. The demo core only plays the built-in attract mode. Build the core per README → "Enable the real Play! WebAssembly core".`;
+      const msg = `"${game.fileName}" needs the Play! WebAssembly core (public/engine/Play.js + Play.wasm), which is not visible to this build. The demo core only plays the built-in attract mode. Build the core per README → "Enable the real Play! WebAssembly core". If setup-engine.bat already printed SELESAI, run.bat must be re-run (it rebuilds the app so the core is copied into dist/) — an already-open app keeps serving the old build.`;
       appendLog(`Boot refused: ${msg}`, 'error');
-      notify('Game asli butuh Play! WASM core. Di Windows: jalankan setup-engine.bat sekali, lalu run.bat lagi.', 'error');
+      notify('Game asli butuh Play! WASM core. Kalau setup-engine.bat sudah SELESAI: TUTUP jendela hitam run.bat, lalu double-click run.bat lagi (aplikasi harus di-build ulang).', 'error');
       return;
     }
     setCurrentGame(game);
