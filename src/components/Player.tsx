@@ -137,6 +137,14 @@ export function Player({ bootRequest, notify, onEngineInfo }: PlayerProps) {
     if (!engine) { notify('Engine is still starting…', 'warn'); return; }
     const game = await getGame(gameId);
     if (!game) { notify('Game not found in library.', 'error'); return; }
+    if (engine.kind === 'demo') {
+      // Honest guard: the demo core cannot execute PS2 software. Fake-booting
+      // would be indistinguishable from a working game and confuse everyone.
+      const msg = `"${game.fileName}" needs the Play! WebAssembly core (public/engine/Play.js + Play.wasm), which is not installed. The demo core only plays the built-in attract mode. Build the core per README → "Enable the real Play! WebAssembly core".`;
+      appendLog(`Boot refused: ${msg}`, 'error');
+      notify('Game asli butuh Play! WASM core. Di Windows: jalankan setup-engine.bat sekali, lalu run.bat lagi.', 'error');
+      return;
+    }
     setCurrentGame(game);
     try {
       if (game.kind === 'elf') {

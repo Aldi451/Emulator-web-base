@@ -6,3 +6,4 @@ play-ref/
 public/engine/Play.js
 public/engine/Play.wasm
 coverage/
+external/
