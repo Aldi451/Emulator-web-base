@@ -43,32 +43,49 @@ if errorlevel 1 (
   set "NEED_REFRESH=1"
 )
 
-rem winget updates the machine/user PATH, but THIS console session does not see
-rem it yet - merge both from the registry, then double-check known locations.
+rem winget updates Machine/User PATH, but THIS console session keeps the old
+rem one. Merge registry PATH with double expansion, then fall back to absolute
+rem well-known install locations (Kitware MSI / per-user / WinGet Links).
 if "%NEED_REFRESH%"=="1" (
   echo  Memuat ulang PATH...
   for /f "tokens=2,*" %%A in ('reg query "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment" /v Path 2^>nul') do set "SYSPATH=%%B"
   for /f "tokens=2,*" %%A in ('reg query "HKCU\Environment" /v Path 2^>nul') do set "USERPATH=%%B"
-  if defined SYSPATH set "PATH=%SYSPATH%;%PATH%"
-  if defined USERPATH set "PATH=%USERPATH%;%PATH%"
-  if not defined USERPATH set "PATH=%SYSPATH%;%PATH%"
-  rem Known default install locations, in case PATH still lacks them.
-  if exist "%ProgramFiles%\CMake\bin\cmake.exe" set "PATH=%ProgramFiles%\CMake\bin;%PATH%"
+  rem 'call set' forces a second expansion pass so %%SystemRoot%% etc. expand.
+  if defined SYSPATH   call set "PATH=%SYSPATH%;%PATH%"
+  if defined USERPATH  call set "PATH=%USERPATH%;%PATH%"
+  if exist "%ProgramFiles%\CMake\bin\cmake.exe"              set "PATH=%ProgramFiles%\CMake\bin;%PATH%"
+  if exist "%LocalAppData%\Programs\CMake\bin\cmake.exe"   set "PATH=%LocalAppData%\Programs\CMake\bin;%PATH%"
+  if exist "%LocalAppData%\Microsoft\WinGet\Links\cmake.exe" set "PATH=%LocalAppData%\Microsoft\WinGet\Links;%PATH%"
+  if exist "%LocalAppData%\Microsoft\WinGet\Links\ninja.exe" set "PATH=%LocalAppData%\Microsoft\WinGet\Links;%PATH%"
 )
+
+rem Show exactly what was found - makes field debugging trivial.
+echo  Diagnostik PATH:
+where cmake 2>nul && echo  [ok] cmake ditemukan || echo  [missing] cmake
+where ninja 2>nul && echo  [ok] ninja ditemukan || echo  [missing] ninja
+
+where cmake >nul 2>nul || if exist "%ProgramFiles%\CMake\bin\cmake.exe"            set "PATH=%ProgramFiles%\CMake\bin;%PATH%"
+where cmake >nul 2>nul || if exist "%LocalAppData%\Programs\CMake\bin\cmake.exe" set "PATH=%LocalAppData%\Programs\CMake\bin;%PATH%"
+where cmake >nul 2>nul || if exist "%LocalAppData%\Microsoft\WinGet\Links\cmake.exe" set "PATH=%LocalAppData%\Microsoft\WinGet\Links;%PATH%"
+where ninja >nul 2>nul || if exist "%LocalAppData%\Microsoft\WinGet\Links\ninja.exe" set "PATH=%LocalAppData%\Microsoft\WinGet\Links;%PATH%"
 
 where cmake >nul 2>nul
 if errorlevel 1 (
   echo  [ERROR] cmake masih belum ditemukan oleh sesi ini.
-  echo          Tutup jendela ini, buka terminal BARU \(Start Menu - cmd\),
-  echo          ketik "cmake --version" untuk memastikan, lalu jalankan file ini lagi.
-  echo          Kalau tetap gagal, install manual: https://cmake.org/download/
+  echo          Yang sudah dicoba: where cmake, PATH dari registry,
+  echo          %ProgramFiles%\CMake\bin, %LocalAppData%\Programs\CMake\bin,
+  echo          %LocalAppData%\Microsoft\WinGet\Links.
+  echo          Solusi pasti: tutup jendela ini, buka cmd Administrator BARU,
+  echo          lalu jalankan file ini lagi - cmake sudah terpasang dan PATH-nya
+  echo          pasti kebaca di sesi baru.
   pause
   exit /b 1
 )
 where ninja >nul 2>nul
 if errorlevel 1 (
   echo  [ERROR] ninja masih belum ditemukan oleh sesi ini.
-  echo          Tutup jendela ini, buka terminal BARU \(Start Menu - cmd\), lalu jalankan file ini lagi.
+  echo          Solusi pasti: tutup jendela ini, buka cmd Administrator BARU,
+  echo          lalu jalankan file ini lagi (ninja terinstall lewat winget barusan).
   echo          Atau install manual: winget install Ninja-build.Ninja
   pause
   exit /b 1
